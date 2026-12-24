@@ -1,4 +1,4 @@
-"""PS-07 presentation overlay. Uses a new SQLite file on each launch."""
+"""PS-07 presentation overlay. Keeps presentation history locally. Tests use temporary databases."""
 import sys,os,asyncio,time,json,webbrowser,uuid
 from datetime import datetime,timezone
 from pathlib import Path
@@ -11,17 +11,62 @@ sys.path.insert(0,str(root))
 if (root/'win312').exists():
     sys.path.insert(1,str(root/'win312'))
 else:sys.path.insert(1,str(root/'backend/local_lib'))
-os.environ['DATABASE_URL']='sqlite:///./show-'+uuid.uuid4().hex[:10]+'.db'
+os.environ['DATABASE_URL']='sqlite:///./guardian-session.db' if __name__=='__main__' else 'sqlite:///./show-'+uuid.uuid4().hex[:10]+'.db'
 os.environ['GUARDIAN_HARDWARE_LEASE_SECONDS']='20'
 import uvicorn
 from fastapi import Request,HTTPException
 from fastapi.responses import HTMLResponse,FileResponse
 from backend.main import app
 from backend.schemas import SensorReadingPayload
-url='http://127.0.0.1:8765/'
+port=8765
+if '--offline' in sys.argv and __name__=='__main__':
+    import socket
+    with socket.socket() as check:
+        try:check.bind(('127.0.0.1',8765))
+        except OSError:
+            check.bind(('127.0.0.1',0))
+            port=check.getsockname()[1]
+url=f'http://127.0.0.1:{port}/'
 project='https://wokwi.com/projects/484260741858934785'
 state=dict(count=0,mode='Waiting',at=None,serial=None,seen=set(),rows=[],sourceTime=None)
 lock=asyncio.Lock()
+from collections import deque
+from trend_watch import watch
+from backend.risk_engine import load_rf_model,compute_feature_vector
+from backend.planning import Plan,evaluate
+from fastapi import Depends
+from pydantic import Field
+history=[deque(maxlen=36) for _ in range(3)]
+overview=next(r.endpoint for r in app.routes if getattr(r,'path',None)=='/api/dashboard/overview')
+class Decision(Plan):
+    loss_pct:float=Field(2,ge=0,le=100)
+
+async def twin(p:Decision,info=Depends(overview)):
+    async with lock:
+        st=status()
+        if not st['count'] or st['age']>=18:return dict(status='PAUSED',message='Start Normal or Wokwi. Waiting for a fresh three-zone frame.')
+        zones=sorted(info.zones,key=lambda z:['ZONE-UPPER','ZONE-MID','ZONE-LOWER'].index(z.zone_id))
+        if len(zones)!=3 or any(not z.latest_reading or z.latest_reading.seq_id!=row['seq'] or z.latest_reading.source_mode!=hist[-1]['source_mode'] for z,row,hist in zip(zones,st['rows'],history)):
+            return dict(status='PAUSED',message='Source changed. Waiting for a matching three-zone frame.')
+        quality=[]
+        for z,h in zip(zones,history):
+            unavailable=z.is_offline or z.is_stale or z.risk.risk_score is None or z.risk.risk_level=='DATA_UNAVAILABLE'
+            trend=watch(list(h))
+            enough=trend!='INSUFFICIENT_HISTORY'
+            r=z.latest_reading
+            forest=load_rf_model() if enough and not unavailable and all(v['valid'] for v in h) and all(t[-1]['valid'] for t in history) else None
+            if forest:
+                features=compute_feature_vector(current=h[-1],valid_hist=list(h)[:-1],peer_readings=[t[-1] for t in history if t is not h],grain_type='paddy',storage_days=info.storage_days)['feature_array']
+            alert=None if not forest else bool(forest['model'].predict_proba([features])[0][1]>=.5 or r.temperature_c>35 or r.humidity_pct>75 or trend=='CHECK_TREND')
+            quality.append(dict(zone=z.zone_id,valid=sum(x['valid'] for x in h),n=len(h),usable=not unavailable,trend=trend,watch=alert))
+        q=evaluate(info,p)
+        q.update(frame=st['count'],age=st['age'],source=st['mode'],quality=quality,tonnes=info.qty_mt,generated=info.generated_at)
+        if q['status']=='DATA_UNAVAILABLE':return q
+        for key in ['baseline','selected']:
+            a=q[key]
+            a['exposure']=[round(info.qty_mt*p.price_per_tonne*sum(v>=p.target for v in step)/3,2) for step in a['scores']]
+            a['scenario_loss']=[round(v*p.loss_pct/100,2) for v in a['exposure']]
+        return q
 def status():
     return {**{k:state[k] for k in ['count','mode','rows','sourceTime']},'age':round(time.monotonic()-state['at'],1) if state['at'] else None}
 def home():
@@ -64,10 +109,13 @@ async def frame(request:Request):
         if mode=='serial':
             state['serial']=time.monotonic()
             state['seen'].add(key)
+        for h,row,rec in zip(history,rows,result['results']):
+            if h and h[-1]['source_mode']!=row.source_mode:h.clear()
+            h.append(dict(**row.model_dump(),valid=rec['risk']['risk_level']!='DATA_UNAVAILABLE'))
         state.update(count=state['count']+1,mode='Wokwi' if mode=='serial' else 'Local simulator',at=time.monotonic(),sourceTime=source,
             rows=[dict(zone=x.zone_id,temp=x.temperature_c,rh=x.humidity_pct,core=x.grain_probe_temp_c,gas=x.gas_proxy_ppm,level=y['risk']['risk_level'],seq=x.seq_id) for x,y in zip(rows,result['results'])])
         return status()
-for path,fn,method in [('/',home,'GET'),('/present.js',script,'GET'),('/presentation/frame',frame,'POST'),('/presentation/status',status,'GET')]:
+for path,fn,method in [('/presentation/twin',twin,'POST'),('/',home,'GET'),('/present.js',script,'GET'),('/presentation/frame',frame,'POST'),('/presentation/status',status,'GET')]:
     app.add_api_route(path,fn,methods=[method])
     app.router.routes.insert(0,app.router.routes.pop())
 class Server(uvicorn.Server):
@@ -79,4 +127,5 @@ class Server(uvicorn.Server):
             if '--offline' not in sys.argv:webbrowser.open_new_tab(project)
 if __name__=='__main__':
     print('Guardian PS-07',url,flush=True)
-    Server(uvicorn.Config(app,host='127.0.0.1',port=8765,log_level='warning')).run()
+    Server(uvicorn.Config(app,host='127.0.0.1',port=port,log_level='warning')).run()
+
