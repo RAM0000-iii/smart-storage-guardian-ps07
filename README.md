@@ -2,7 +2,7 @@
 
 **AICUXORA • Agriculture • Round 1 — Early-Warning Environmental Spoilage, Moisture Proxy & Inspection Triage System**
 
-**[Technical Architecture & Reports](backend/README.md)** · **[Benchmark Metrics (`benchmark_metrics.json`)](backend/reports/benchmark_metrics.json)** · **[Run Wokwi Virtual Circuit](https://wokwi.com/projects/484260741858934785)** · **[Standalone 3D HTML Preview](outputs/Guardian-Warehouse.html)** · **[Teammate Setup (`SETUP.txt`)](SETUP.txt)** · **[Live Presentation Runbook (`PRESENTATION.txt`)](PRESENTATION.txt)**
+**[Technical Deck (6-Slide PDF)](docs/submission/PS07-Technical.pdf)** · **[2:57 Pitch Script](docs/submission/PS07-Pitch.txt)** · **[Pitch Recorder](docs/submission/PS07-Recorder.html)** · **[Technical Architecture & Reports](backend/README.md)** · **[Benchmark Metrics (`benchmark_metrics.json`)](backend/reports/benchmark_metrics.json)** · **[Run Wokwi Virtual Circuit](https://wokwi.com/projects/484260741858934785)** · **[Standalone 3D HTML Preview](outputs/Guardian-Warehouse.html)** · **[Teammate Setup (`SETUP.txt`)](SETUP.txt)** · **[Live Presentation Runbook (`PRESENTATION.txt`)](PRESENTATION.txt)**
 
 ![Smart Storage Guardian 6-Branch Architecture Mind Map](docs/images/project-mindmap.svg)
 
@@ -125,11 +125,33 @@ Reproducible artifacts live in [`backend/reports/benchmark_metrics.json`](backen
 | **Chronological 30% Test Split F1 / FPR** (purged gap) | `54.27%` F1 / `0.11%` FPR | **`88.89%`** F1 / **`3.74%`** FPR |
 | **Early Warning Lead Time** | `0.00 h` baseline | **`+11.17 h`** (humidity creep) to **`+25.08 h`** (mid-zone hotspot) |
 | **Sensor Fault Safety Rate** (`428` fault intervals) | `0.0%` (`0 / 428` guarded) | **`100.0%`** (**`428 / 428`** isolated as `DATA_UNAVAILABLE`) |
+| **Response Time Under Simulated Faults** (`api_latency.json`, `n = 100`, no network) | — | **`7.56 ms` median / `9.68 ms` p95** HTTP offline-sensor (`0.14 ms` median / `0.34 ms` p95 fault engine, `1.43 ms` max) |
 | **Paddy Sorption EMC Proxy Validation** (`n = 40` lab points) | — | **`0.795%` MAE** wet basis (`1.011%` RMSE vs. published Table 5 data) |
+
+*(Note: [`docs/submission/PS07-Technical.pdf`](docs/submission/PS07-Technical.pdf) reports `2.69 ms` median / `4.21 ms` p95 from an earlier local test run; current repo artifacts in [`backend/reports/api_latency.json`](backend/reports/api_latency.json) record `7.56 ms` median / `9.68 ms` p95.)*
 
 ### Mandatory Scientific & Operational Disclaimers
 - **Synthetic Benchmark Labels:** Classification F1, recall, FPR, and lead-time figures evaluate simulated storage trajectories and synthetic ground-truth risk labels—not multi-season physical warehouse trials.
 - **Environmental Proxy Only:** Smart Storage Guardian flags microclimate conditions (heat, humidity, condensation margin, estimated ASABE EMC proxy, and simulated CO₂/MQ-135 gas proxy) associated with grain spoilage risk. **It cannot directly detect mycotoxins, aflatoxins, or insect species.**
 - **Field Validation Required:** Physical sensor calibration, multi-point grain spear sampling, calibrated moisture-meter checks (`field_check.py`), and **independent laboratory testing** are strictly required to confirm spoilage or mycotoxin levels before any grain quality or dispatch decision.
+
+---
+
+## 7. Indicative Hardware BOM (₹2,500–₹7,000 Target Budget)
+
+Round 1 uses a **100% browser-simulated ESP32 Wokwi circuit** (`circuit/sketch.ino`) with zero mold culturing or contaminated grain exposure. For a sealed tabletop hardware build, indicative Indian retail estimates for the exact matching components are:
+
+| Component | Qty | Role in PS-07 Node | Est. Cost (INR) |
+| :--- | :---: | :--- | ---: |
+| **ESP32 DevKit V1** (Wi-Fi/BLE MCU) | 1 | Edge telemetry, CRC-8 I²C reads, local alarm logic | `₹350 – ₹500` |
+| **SHT31-D** I²C Air Temp/RH Breakout | 3 | Aisle air Temp/RH (`ZONE-UPPER`, `MID`, `LOWER`) | `₹750 – ₹1,200` |
+| **DS18B20** Waterproof Probe + `4.7 kΩ` Pull-Up | 3 | Deep-stack grain-core temperature probes | `₹360 – ₹600` |
+| **MQ-135** Gas Proxy Module (ADC1) | 2 | Low-mounted respiration/VOC proxy (`MID`, `LOWER`) | `₹240 – ₹400` |
+| **Local Rack Alarm** (5mm LED, `220 Ω`, Piezo Buzzer) | 1 set | Audible/visual zone alert & fault indicator | `₹50 – ₹100` |
+| **TCA9548A** I²C Multiplexer *(optional single-bus)* | 1 | Alternate wiring for identical `0x44` SHT31 addresses | `₹120 – ₹220` |
+| **Sealed Tabletop Container, Breadboard, Wires & 5V USB** | 1 kit | Safe sealed prototype enclosure & power | `₹650 – ₹1,200` |
+| **Estimated Total** | — | **Within PS-07 `₹2,500–₹7,000` indicative budget** | **`₹2,520 – ₹4,220`** |
+
+*(Prices are indicative retail estimates for a future physical build; remaining budget headroom to `₹7,000` supports an IP65 enclosure, a calibrated CO₂ module such as MH-Z19B/SCD41, or humidity calibration reference kits. No physical hardware accuracy claim is made in Round 1.)*
 
 See [`THIRD-PARTY.txt`](THIRD-PARTY.txt) for open-source software credits and licenses.
