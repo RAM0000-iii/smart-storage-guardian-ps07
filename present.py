@@ -67,6 +67,21 @@ async def twin(p:Decision,info=Depends(overview)):
             a['exposure']=[round(info.qty_mt*p.price_per_tonne*sum(v>=p.target for v in step)/3,2) for step in a['scores']]
             a['scenario_loss']=[round(v*p.loss_pct/100,2) for v in a['exposure']]
         return q
+confirmed=deque(maxlen=12)
+async def confirm(request:Request):
+    if request.headers.get('X-Guardian-Demo')!='dashboard' or request.headers.get('origin',url[:-1])!=url[:-1]:
+        raise HTTPException(403,'Local dashboard only')
+    receipt=await request.json()
+    if not isinstance(receipt,dict) or not state['count'] or state['mode']!='Wokwi' or status()['age']>=18 or receipt.get('frame')!=state['count'] or receipt.get('sequences')!=[x['seq'] for x in state['rows']]:
+        raise HTTPException(409,'Frame changed')
+    if not confirmed or confirmed[-1]!=state['count']:
+        confirmed.append(state['count'])
+        print('Warehouse confirmed Wokwi frame',state['count'],receipt['sequences'],flush=True)
+        if __name__=='__main__':
+            try:
+                (here/'live-check.json').write_text(json.dumps(dict(utc=datetime.now(timezone.utc).isoformat(),confirmed=list(confirmed),zones=state['rows'])),encoding='utf8')
+            except OSError:pass
+    return dict(confirmed=state['count'])
 def status():
     return {**{k:state[k] for k in ['count','mode','rows','sourceTime']},'age':round(time.monotonic()-state['at'],1) if state['at'] else None}
 def home():
@@ -101,12 +116,15 @@ async def frame(request:Request):
         if mode=='serial':
             key=tuple(r.seq_id for r in rows)
             if key in state['seen']:return status()
+            if state['mode']=='Wokwi' and state['serial'] and time.monotonic()-state['serial']<18 and source<state['sourceTime']:
+                raise HTTPException(409,'Older serial packet ignored')
             if abs((now-datetime.fromisoformat(source.replace('Z','+00:00'))).total_seconds())>180:raise HTTPException(422,'Clock delay. Restart Wokwi.')
             for row in rows:row.timestamp=stamp
         response=await ingest(rows)
         result=json.loads(response.body)
         if result.get('accepted')!=3:raise HTTPException(409,'Check active source and refresh.')
         if mode=='serial':
+            if not state['serial'] or time.monotonic()-state['serial']>=18:confirmed.clear()
             state['serial']=time.monotonic()
             state['seen'].add(key)
         for h,row,rec in zip(history,rows,result['results']):
@@ -115,7 +133,7 @@ async def frame(request:Request):
         state.update(count=state['count']+1,mode='Wokwi' if mode=='serial' else 'Local simulator',at=time.monotonic(),sourceTime=source,
             rows=[dict(zone=x.zone_id,temp=x.temperature_c,rh=x.humidity_pct,core=x.grain_probe_temp_c,gas=x.gas_proxy_ppm,level=y['risk']['risk_level'],seq=x.seq_id) for x,y in zip(rows,result['results'])])
         return status()
-for path,fn,method in [('/presentation/twin',twin,'POST'),('/',home,'GET'),('/present.js',script,'GET'),('/presentation/frame',frame,'POST'),('/presentation/status',status,'GET')]:
+for path,fn,method in [('/presentation/confirm',confirm,'POST'),('/presentation/twin',twin,'POST'),('/',home,'GET'),('/present.js',script,'GET'),('/presentation/frame',frame,'POST'),('/presentation/status',status,'GET')]:
     app.add_api_route(path,fn,methods=[method])
     app.router.routes.insert(0,app.router.routes.pop())
 class Server(uvicorn.Server):
@@ -123,6 +141,14 @@ class Server(uvicorn.Server):
         await super().startup(sockets=sockets)
         if self.started and '--quiet' not in sys.argv:
             print('Ready. Leave this window open. Ctrl+C stops the server.',flush=True)
+            if '--offline' not in sys.argv:
+                import subprocess
+                chrome=next((Path(os.environ[x])/'Google/Chrome/Application/chrome.exe' for x in ['PROGRAMFILES','PROGRAMFILES(X86)','LOCALAPPDATA'] if x in os.environ and (Path(os.environ[x])/'Google/Chrome/Application/chrome.exe').is_file()),None)
+                print('In Chrome start Wokwi and keep the Serial Monitor visible. Wait for three confirmed frames.',flush=True)
+                if chrome:
+                    subprocess.Popen([str(chrome),'--new-window',url])
+                    subprocess.Popen([str(chrome),'--new-window',project])
+                    return
             webbrowser.open_new_tab(url)
             if '--offline' not in sys.argv:webbrowser.open_new_tab(project)
 if __name__=='__main__':

@@ -36,7 +36,9 @@ node frontend/test.cjs
 python -B test_bridge_http.py
 ~~~
 
-The bridge test runs the extension scripts with a simulated serial display and Chrome message API. A real local HTTP server processes the refreshed three-zone fixture. The middle zone moves from LOW to HIGH to DATA_UNAVAILABLE. Live Chrome and Wokwi require the separate steps above.
+A live run is confirmed when the warehouse shows **Wokwi synced**, the count increases and the terminal prints three successive confirmed frames. The launcher opens Chrome if installed. If you already loaded an older extension, reload it from chrome://extensions after selecting this release's Bridge folder, then refresh the Wokwi page. Keep the two windows visible. The first packet may be UNSYNCED while the ESP32 obtains UTC. Wait for the next timestamped packet. A pause of 18 seconds stops fresh status. Restart the simulation to resume. The local live-check.json file contains the latest dashboard acknowledgement and recent frame numbers. Check its UTC time before treating it as current.
+
+The bridge test runs the extension scripts with a simulated serial display and Chrome message API. A real local HTTP server processes the refreshed three-zone fixture. The middle zone moves from LOW to HIGH to DATA_UNAVAILABLE. The test runs the warehouse JavaScript with a simulated DOM and renderer, a real WebSocket, a missed zone update, and a pause and restart. Live Chrome and Wokwi require the separate steps above.
 
 ## Field validation
 
