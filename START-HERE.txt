@@ -1,0 +1,16 @@
+SMART STORAGE GUARDIAN   |   PS-07   |   ROUND 1
+
+Extract this ZIP before starting. Windows x64 and Python 3.12 x64 are required.
+The win312 directory contains the offline Python packages.
+
+1. Open PS07-Technical.pdf for the presentation.
+2. Run PRESENT-OFFLINE.bat for the no-internet demonstration.
+3. To switch to Wokwi, close the offline server with Ctrl+C.
+   Load Bridge in Chrome, then run PRESENT.bat. See PRESENTATION.txt.
+4. Look for Wokwi synced and an increasing count. Keep both windows visible.
+5. Open Project-Mind-Map.svg and ESP32-Circuit.svg in a browser.
+6. Use PS07-Pitch.txt with PS07-Recorder.html to record the team pitch.
+   No recorded team video is included.
+
+The simulation estimates environmental risk only.
+Source and instructions: https://github.com/RAM0000-iii/smart-storage-guardian-ps07

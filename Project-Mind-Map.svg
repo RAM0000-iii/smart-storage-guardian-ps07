@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900" viewBox="0 0 1440 900"><title>From grain storage to inspection</title>
+<rect x="0" y="0" width="1440" height="900" rx="24" fill="#091c2c" stroke="none" stroke-width="2"/>
+<text x="52" y="57" fill="#66dbc2" font-family="Segoe UI,Arial,sans-serif" font-size="19" font-weight="700" text-anchor="start">PS-07    /    SMART STORAGE GUARDIAN</text>
+<text x="52" y="117" fill="#fff" font-family="Segoe UI,Arial,sans-serif" font-size="46" font-weight="700" text-anchor="start">From grain storage to inspection</text>
+<text x="52" y="159" fill="#b7cce0" font-family="Segoe UI,Arial,sans-serif" font-size="23" font-weight="500" text-anchor="start">Follow the six branches to see what the prototype measures, estimates and records.</text>
+<path d="M595 506 C525 506 584 292 514 292" fill="none" stroke="#58dbc7" stroke-width="4" stroke-linecap="round"/>
+<rect x="48" y="204" width="466" height="176" rx="19" fill="#102d43" stroke="#26465c" stroke-width="2"/>
+<circle cx="514" cy="292" r="7" fill="#58dbc7"/>
+<text x="72" y="246" fill="#58dbc7" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start">01   Three-zone sensing</text>
+<text x="72" y="284" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Upper, middle and lower zones</text>
+<text x="72" y="316" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Air temperature and humidity</text>
+<text x="72" y="348" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Grain probes and two gas proxies</text>
+<path d="M595 506 C525 506 584 502 514 502" fill="none" stroke="#86bdff" stroke-width="4" stroke-linecap="round"/>
+<rect x="48" y="414" width="466" height="176" rx="19" fill="#102d43" stroke="#26465c" stroke-width="2"/>
+<circle cx="514" cy="502" r="7" fill="#86bdff"/>
+<text x="72" y="456" fill="#86bdff" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start">02   Live connection</text>
+<text x="72" y="494" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">ESP32 serial output in Wokwi</text>
+<text x="72" y="526" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Chrome bridge to FastAPI</text>
+<text x="72" y="558" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">WebSocket updates in the 3D view</text>
+<path d="M595 506 C525 506 584 712 514 712" fill="none" stroke="#ffcc78" stroke-width="4" stroke-linecap="round"/>
+<rect x="48" y="624" width="466" height="176" rx="19" fill="#102d43" stroke="#26465c" stroke-width="2"/>
+<circle cx="514" cy="712" r="7" fill="#ffcc78"/>
+<text x="72" y="666" fill="#ffcc78" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start">03   Data quality</text>
+<text x="72" y="704" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Check time and sensor identity</text>
+<text x="72" y="736" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Reject repeated packets</text>
+<text x="72" y="768" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Flag unavailable readings</text>
+<path d="M845 506 C915 506 856 292 926 292" fill="none" stroke="#bdabff" stroke-width="4" stroke-linecap="round"/>
+<rect x="926" y="204" width="466" height="176" rx="19" fill="#102d43" stroke="#26465c" stroke-width="2"/>
+<circle cx="926" cy="292" r="7" fill="#bdabff"/>
+<text x="950" y="246" fill="#bdabff" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start">04   Risk and forecasting</text>
+<text x="950" y="284" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Dew point, moisture and hot spots</text>
+<text x="950" y="316" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Trend checks and stress history</text>
+<text x="950" y="348" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">6-hour trend and 12-hour classifier</text>
+<path d="M845 506 C915 506 856 502 926 502" fill="none" stroke="#ffac91" stroke-width="4" stroke-linecap="round"/>
+<rect x="926" y="414" width="466" height="176" rx="19" fill="#102d43" stroke="#26465c" stroke-width="2"/>
+<circle cx="926" cy="502" r="7" fill="#ffac91"/>
+<text x="950" y="456" fill="#ffac91" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start">05   Operator decisions</text>
+<text x="950" y="494" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Rank zones for inspection</text>
+<text x="950" y="526" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Review alerts in English or Telugu</text>
+<text x="950" y="558" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Compare drying and aeration</text>
+<path d="M845 506 C915 506 856 712 926 712" fill="none" stroke="#a7df83" stroke-width="4" stroke-linecap="round"/>
+<rect x="926" y="624" width="466" height="176" rx="19" fill="#102d43" stroke="#26465c" stroke-width="2"/>
+<circle cx="926" cy="712" r="7" fill="#a7df83"/>
+<text x="950" y="666" fill="#a7df83" font-family="Segoe UI,Arial,sans-serif" font-size="25" font-weight="700" text-anchor="start">06   Traceability and testing</text>
+<text x="950" y="704" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Batch history and inspections</text>
+<text x="950" y="736" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Compare against fixed alarms</text>
+<text x="950" y="768" fill="#e7f0f8" font-family="Segoe UI,Arial,sans-serif" font-size="22" font-weight="500" text-anchor="start">Validate later with real samples</text>
+<rect x="571" y="423" width="298" height="166" rx="34" fill="#123a48" stroke="#62d7c0" stroke-width="2"/>
+<text x="720" y="475" fill="white" font-family="Segoe UI,Arial,sans-serif" font-size="30" font-weight="700" text-anchor="middle">Which zone</text>
+<text x="720" y="512" fill="white" font-family="Segoe UI,Arial,sans-serif" font-size="30" font-weight="700" text-anchor="middle">needs attention</text>
+<text x="720" y="549" fill="white" font-family="Segoe UI,Arial,sans-serif" font-size="30" font-weight="700" text-anchor="middle">first?</text>
+<text x="720" y="862" fill="#bbd0df" font-family="Segoe UI,Arial,sans-serif" font-size="21" font-weight="500" text-anchor="middle">Environmental risk indicators only. Grain quality and toxins require independent testing.</text></svg>

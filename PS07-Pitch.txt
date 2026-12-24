@@ -1,0 +1,24 @@
+SMART STORAGE GUARDIAN | PS-07 | ONE-TAKE PITCH
+
+Before recording, open the warehouse in Chrome and double-click PRESENT-OFFLINE.bat if the server is stopped. Keep only one server open. Stop Wokwi and wait 21 seconds before using the offline controls. Select Sensor feed > Normal and wait for two updates. Share only the warehouse window. Keep this script on another device. The cues in brackets are silent. Rehearse once with a timer. Aim to finish by 2:55.
+
+00:00 - 00:25   [Show the 3D warehouse]
+Imagine you are responsible for a warehouse full of paddy. At the entrance, everything looks normal. But deep inside one batch, a small pocket of grain is getting warmer. Where would you inspect first? We are the MRCET team behind Smart Storage Guardian, our solution to Agriculture problem seven.
+
+00:25 - 00:55   [Point to the three zones and the changing frame count]
+We divide the batch into upper, middle and lower zones. Our ESP32 circuit in Wokwi simulates air temperature, humidity, grain temperature and gas signals. For this repeatable demonstration, I am using our offline simulator. It sends readings through the same backend. The warehouse shows the latest conditions, and our database saves the history for each batch.
+
+00:55 - 01:25   [Click Hotspot and point to the middle zone]
+Watch the middle zone. I am increasing its simulated grain temperature to about forty-two degrees. As the readings arrive, the risk level rises. The operator can now focus on that part of the batch, compare nearby probes and record an inspection. The alert also explains why the zone needs attention, with support for English and Telugu.
+
+01:25 - 01:55   [Open Insights and show trends]
+A fixed alarm checks whether a reading has crossed a limit. We also ask how fast conditions are changing and how long the grain has been exposed. We estimate condensation risk using the dew point. We use a six-hour trend forecast and a Random Forest model for twelve-hour risk. These forecasts help the operator plan the next inspection.
+
+01:55 - 02:20   [Return to Sensor feed and select Sensor fault]
+What if the sensor itself fails? Here the system marks the reading as unavailable. The operator knows to check the equipment before trusting a risk estimate. In our simulation tests, all four hundred and twenty-eight fault intervals passed this check.
+
+02:20 - 02:45   [Restore Normal]
+In a separate set of simulated scenarios, Guardian scored about ninety-five percent on F1, compared with sixty-seven percent for fixed alarms. In one rising-humidity case, our warning came eleven hours earlier. The trade-off was more false alarms, so human review remains important.
+
+02:45 - 02:57   [Close on the warehouse]
+Guardian tells us where to inspect first. It cannot confirm spoilage or detect toxins. Our next step is to validate these warnings with physical sensors, grain samples and laboratory tests. Thank you.
