@@ -1,0 +1,62 @@
+================================================================================
+  SMART STORAGE GUARDIAN (PS-07) — THIRD-PARTY SOFTWARE & DATA ATTRIBUTIONS
+================================================================================
+
+1. FRONTEND 3D & VISUALIZATION
+------------------------------
+- Three.js (frontend/dist/three.min.js)
+  Copyright (c) 2010-2024 Three.js Authors
+  License: MIT License (https://github.com/mrdoob/three.js/blob/dev/LICENSE)
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+2. BACKEND, ANALYTICS & MACHINE LEARNING (INSTALLED VIA PIP)
+------------------------------------------------------------
+- FastAPI — Copyright (c) Sebastián Ramírez — MIT License
+- Starlette & Uvicorn — Copyright (c) Encode OSS Ltd. — BSD 3-Clause License
+- Pydantic — Copyright (c) Samuel Colvin and contributors — MIT License
+- SQLAlchemy — Copyright (c) Michael Bayer and contributors — MIT License
+- Psycopg 3 — Copyright (c) Daniele Varrazzo and contributors — LGPL-3.0
+- NumPy — Copyright (c) NumPy Developers — BSD 3-Clause License
+- scikit-learn — Copyright (c) scikit-learn Developers — BSD 3-Clause License
+- statsmodels — Copyright (c) statsmodels Developers — BSD 3-Clause License
+- Joblib — Copyright (c) Gael Varoquaux and contributors — BSD 3-Clause License
+- HTTPX — Copyright (c) Encode OSS Ltd. — BSD 3-Clause License
+- python-dotenv — Copyright (c) Saurabh Kumar — BSD 3-Clause License
+- Pytest — Copyright (c) Holger Krekel and pytest-dev team — MIT License
+
+
+3. EMBEDDED / WOKWI ESP32 SIMULATION LIBRARIES
+----------------------------------------------
+- Arduino Core for ESP32 (WiFi, HTTPClient, Wire) — Espressif Systems — LGPL-2.1
+- OneWire — Paul Stoffregen and contributors — MIT / Permissive Open Source
+- DallasTemperature — Miles Burton and contributors — LGPL-2.1+
+- Wokwi Custom Chip C API (wokwi-api.h) — Uri Shaked / Wokwi — MIT License
+
+
+4. SCIENTIFIC & METEOROLOGICAL REFERENCES
+-----------------------------------------
+- ASABE D245.6 Moisture Relationships of Plant-Based Agricultural Products
+  (Modified Henderson & Chung-Pfost sorption isotherm constants).
+- Paddy Sorption Experimental Validation Dataset (Table 5):
+  Resende et al., Engenharia Agrícola (SciELO),
+  https://www.scielo.br/j/eagri/a/RpbvQcfvNM48Fxq4p4RywdH/?lang=en
+- Open-Meteo Weather Forecast API (optional Medchal outdoor T/RH lookup):
+  https://open-meteo.com/ (CC BY 4.0)

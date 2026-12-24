@@ -1,0 +1,39 @@
+﻿# Environment secrets & credentials (NEVER commit Supabase URLs or API keys)
+.env
+**/.env
+backend/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Python virtual environments & caches
+.venv/
+**/.venv/
+venv/
+**/venv/
+win312/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+*.pyc
+*.pyo
+
+# Local SQLite databases, journals, buffers & logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+edge_sim/offline_buffer.db
+edge_sim/logs/
+
+# Archives, Node / IDE / OS junk
+*.zip
+node_modules/
+**/node_modules/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,5 @@
+Open dist/index.html in Chrome. This standalone demo uses a new procedural model based on the supplied diagram, with adapted Guardian workers and local Three.js r149. Scroll through eight stops or select Explore. Drag to rotate and use the wheel to zoom. Select a sensor, grain stack or bay. Onest loads from Google Fonts when reachable. A system font is available offline. Use 2D in the top bar for the supervisor view. The model is illustrative and dimensions are approximate.
+The warehouse and all readings, estimates, risk weights, short forecasts, queue and alarm scenarios are illustrative. No FastAPI endpoint, live hardware, ML model or field benchmark is connected. Notes and compressed photos stay in the current browser. Speech and QR support depend on the device. Some controls are English only. The fourth alarm check is unspecified. Do not use demo advice for operations.
+Run node test.cjs for CPU scene and UI logic checks with a stub renderer.
+
+Run python build.py to generate the single HTML file in the adjacent outputs folder.

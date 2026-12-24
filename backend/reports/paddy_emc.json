@@ -1,0 +1,29 @@
+{
+  "source": "https://www.scielo.br/j/eagri/a/RpbvQcfvNM48Fxq4p4RywdH/?lang=en",
+  "table": 5,
+  "units": "wet basis percentage points",
+  "conditions": 20,
+  "metrics": {
+    "desorption": {
+      "n": 20,
+      "mae": 0.719,
+      "bias": -0.226,
+      "rmse": 0.962,
+      "max_abs": 2.606
+    },
+    "adsorption": {
+      "n": 20,
+      "mae": 0.87,
+      "bias": 0.508,
+      "rmse": 1.058,
+      "max_abs": 3.179
+    },
+    "both": {
+      "n": 40,
+      "mae": 0.795,
+      "bias": 0.141,
+      "rmse": 1.011,
+      "max_abs": 3.179
+    }
+  }
+}

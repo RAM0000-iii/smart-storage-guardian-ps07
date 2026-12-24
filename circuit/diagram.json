@@ -1,0 +1,147 @@
+{
+  "version": 1,
+  "author": "Smart Storage Guardian",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-esp32-devkit-v1", "id": "esp", "top": 120, "left": 0, "attrs": {} },
+    {
+      "type": "chip-sht31",
+      "id": "sht_u",
+      "top": -110,
+      "left": -180,
+      "attrs": { "i2cAddr": "68", "temperature": "28.4", "humidity": "61.5" }
+    },
+    {
+      "type": "chip-sht31",
+      "id": "sht_m",
+      "top": -110,
+      "left": -20,
+      "attrs": { "i2cAddr": "69", "temperature": "29.0", "humidity": "62.0" }
+    },
+    {
+      "type": "chip-sht31",
+      "id": "sht_l",
+      "top": -110,
+      "left": 140,
+      "attrs": { "i2cAddr": "68", "temperature": "27.8", "humidity": "63.0" }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "probe_u",
+      "top": 70,
+      "left": 210,
+      "attrs": { "temperature": "29.0" }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "probe_m",
+      "top": 170,
+      "left": 210,
+      "attrs": { "temperature": "29.5" }
+    },
+    {
+      "type": "wokwi-ds18b20",
+      "id": "probe_l",
+      "top": 270,
+      "left": 210,
+      "attrs": { "temperature": "28.5" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_u",
+      "top": 105,
+      "left": 150,
+      "attrs": { "value": "4700" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_m",
+      "top": 205,
+      "left": 150,
+      "attrs": { "value": "4700" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_l",
+      "top": 305,
+      "left": 150,
+      "attrs": { "value": "4700" }
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "co2_m",
+      "top": 70,
+      "left": -170,
+      "attrs": { "value": "40" }
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "co2_l",
+      "top": 180,
+      "left": -170,
+      "attrs": { "value": "60" }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_alm",
+      "top": 330,
+      "left": -115,
+      "attrs": { "color": "red" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_led",
+      "top": 360,
+      "left": -75,
+      "attrs": { "value": "220" }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "buz_alm",
+      "top": 310,
+      "left": -215,
+      "attrs": { "volume": "0.5" }
+    }
+  ],
+  "connections": [
+    [ "sht_u:VCC", "esp:3V3", "red", [] ],
+    [ "sht_u:GND", "esp:GND.1", "black", [] ],
+    [ "sht_u:SDA", "esp:D21", "blue", [] ],
+    [ "sht_u:SCL", "esp:D22", "purple", [] ],
+    [ "sht_m:VCC", "esp:3V3", "red", [] ],
+    [ "sht_m:GND", "esp:GND.1", "black", [] ],
+    [ "sht_m:SDA", "sht_u:SDA", "blue", [] ],
+    [ "sht_m:SCL", "sht_u:SCL", "purple", [] ],
+    [ "sht_l:VCC", "esp:3V3", "red", [] ],
+    [ "sht_l:GND", "esp:GND.2", "black", [] ],
+    [ "sht_l:SDA", "esp:D32", "#0284c7", [] ],
+    [ "sht_l:SCL", "esp:D33", "#a855f7", [] ],
+    [ "probe_u:VCC", "esp:3V3", "red", [] ],
+    [ "probe_u:GND", "esp:GND.1", "black", [] ],
+    [ "probe_u:DQ", "esp:D18", "green", [] ],
+    [ "r_u:1", "probe_u:DQ", "green", [] ],
+    [ "r_u:2", "esp:3V3", "red", [] ],
+    [ "probe_m:VCC", "esp:3V3", "red", [] ],
+    [ "probe_m:GND", "esp:GND.1", "black", [] ],
+    [ "probe_m:DQ", "esp:D19", "green", [] ],
+    [ "r_m:1", "probe_m:DQ", "green", [] ],
+    [ "r_m:2", "esp:3V3", "red", [] ],
+    [ "probe_l:VCC", "esp:3V3", "red", [] ],
+    [ "probe_l:GND", "esp:GND.1", "black", [] ],
+    [ "probe_l:DQ", "esp:D4", "green", [] ],
+    [ "r_l:1", "probe_l:DQ", "green", [] ],
+    [ "r_l:2", "esp:3V3", "red", [] ],
+    [ "co2_m:GND", "esp:GND.2", "black", [] ],
+    [ "co2_m:VCC", "esp:3V3", "red", [] ],
+    [ "co2_m:SIG", "esp:D34", "orange", [] ],
+    [ "co2_l:GND", "esp:GND.2", "black", [] ],
+    [ "co2_l:VCC", "esp:3V3", "red", [] ],
+    [ "co2_l:SIG", "esp:D35", "orange", [] ],
+    [ "esp:D25", "r_led:1", "red", [] ],
+    [ "r_led:2", "led_alm:A", "red", [] ],
+    [ "led_alm:C", "esp:GND.2", "black", [] ],
+    [ "buz_alm:1", "esp:GND.2", "black", [] ],
+    [ "buz_alm:2", "esp:D26", "gold", [] ]
+  ],
+  "dependencies": {}
+}

@@ -1,0 +1,15 @@
+{
+  "seq_id": 1042,
+  "warehouse_id": "TS-DEMO-01",
+  "zone_id": "ZONE-UPPER",
+  "batch_id": "PADDY-2026-01",
+  "sensor_id": "VSIM-ESP32-U1",
+  "timestamp": "2026-12-16T15:30:00Z",
+  "temperature_c": 31.4,
+  "humidity_pct": 74.2,
+  "gas_proxy_ppm": 510.0,
+  "grain_moisture_measured": null,
+  "source_mode": "virtual_silo",
+  "buffered_offline": false,
+  "sensor_status": "ok"
+}

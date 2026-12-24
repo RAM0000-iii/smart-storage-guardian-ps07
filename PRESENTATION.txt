@@ -1,0 +1,88 @@
+================================================================================
+  PS-07 | SMART STORAGE GUARDIAN — LIVE JUDGE PRESENTATION & FALLBACK RUNBOOK
+================================================================================
+
+1. LAUNCHING THE SERVER (PORT 8000, PYTHON 3.10+)
+-------------------------------------------------
+- Standard Persistent Mode (Supabase if backend/.env is configured, else local
+  SQLite backend/smart_storage.db):
+      Double-click start_demo.bat
+      OR run:  .\.venv\Scripts\python.exe present.py
+
+- Guaranteed Offline Local Mode (uses local SQLite without touching Supabase):
+      .\.venv\Scripts\python.exe present.py --offline
+
+- Clean Judge Reset Mode (uses an isolated temporary SQLite DB cleaned up on
+  exit — NEVER wipes backend/smart_storage.db or Supabase data):
+      .\.venv\Scripts\python.exe present.py --offline --fresh-demo
+
+Keep the terminal window open. The browser opens http://127.0.0.1:8000/ once
+/api/health responds 200 OK. Stop anytime with Ctrl+C.
+
+
+2. 60-SECOND OFFLINE REHEARSAL (NO EXTENSION OR INTERNET NEEDED)
+----------------------------------------------------------------
+1) On http://127.0.0.1:8000/, locate the top center "Demo:" pill bar:
+   - Click "Normal" -> Wait ~0.3s (2 frames). Confirm all 3 zones show LOW.
+   - Click "Hotspot" -> Confirm ZONE-MID transitions to HIGH (42.0 C core probe,
+     34.8 C air, 76.5% RH) and the pulsing red 3D hotspotHalo highlights the
+     Mid Core Probe (click Explore or Thermal X-Ray to view inside).
+   - Click "Sensor Fault" -> Confirm ZONE-MID switches to DATA UNAVAILABLE
+     (amber/slate stripes, amber LED, zero false spoilage alarms).
+   - Click "Normal" (or "Stop") so all 3 sensors are valid again before running
+     the 24-hour What-If intervention planner.
+2) Click "Insights" (top-left toolbar):
+   - Expand "Why this score?" on ZONE-MID to show exact TreeSHAP contributions,
+     estimated EMC %, dew-point margin, IsolationForest score, and ARIMA trend.
+   - Under "Compare actions · 24 hours", click "Compare" for Drying vs Aeration
+     to show the 24h projected risk curve and exposed inventory value (INR).
+   - Under "Additional warehouses", click "Send two demo frames" to demonstrate
+     independent multi-warehouse batch feeds (/api/fleet).
+3) Toggle the top-right language dropdown (EN / తెలుగు / Both) to show full
+   English + Telugu operator parity across 3D pins, Insights, and Alerts.
+
+
+3. LIVE WOKWI ESP32 HARDWARE TWIN DEMO (3 OPTIONS)
+--------------------------------------------------
+Circuit URL: https://wokwi.com/projects/484260741858934785
+
+Option A — Optional Chrome Bridge Extension (Automatic Live Slider Sync):
+  1) Open chrome://extensions or edge://extensions -> enable Developer mode ->
+     click "Load unpacked" -> select tools\wokwi_bridge_extension.
+  2) Arrange the Wokwi browser window and http://127.0.0.1:8000/ side by side
+     so Wokwi and its Serial Monitor stay visible (background tabs can pause
+     Wokwi timers).
+  3) Press the green Play button in Wokwi. Watch the "Guardian Bridge" pill in
+     Wokwi and the extension popup counter increment with HTTP 200.
+  4) Drag the middle DS18B20 grain probe (probe_m) slider from 29.5 C to 42 C.
+     Within 2 frames, ZONE-MID turns HIGH and the 3D hotspotHalo pulses red.
+  5) Drag probe_m back to 29.5 C to show live recovery back to LOW.
+
+Option B — Zero-Setup Manual Serial JSON Import (Fallback if extensions locked):
+  1) In Wokwi Serial Monitor, copy one complete single-line JSON array [...].
+  2) In Guardian -> Insights -> Wokwi connection, paste the array and click
+     "Import three zones".
+
+Option C — Cloudflare Quick Tunnel (Direct ESP32 HTTPS POST):
+  1) Run: cloudflared tunnel --url http://127.0.0.1:8000
+  2) Set API_URL in circuit/sketch.ino (or in the Chrome Bridge popup) to
+     https://<tunnel>.trycloudflare.com/api/readings.
+
+
+4. AUTOMATED VERIFICATION COMMANDS
+----------------------------------
+- Backend + End-to-End Sync + Edge Simulator Tests:
+      .\.venv\Scripts\python.exe -m pytest backend/tests edge_sim/tests
+- Frontend 3D + Bilingual (EN/Telugu) + XSS & Bundle Audit:
+      node frontend/test.cjs
+
+
+5. KEY SCIENTIFIC HONESTY POINTS FOR Q&A
+----------------------------------------
+- Smart Storage Guardian prioritizes WHERE to inspect first based on storage
+  microclimate physics and trend models.
+- Estimated EMC is computed from air temperature and relative humidity using
+  ASABE sorption equations (0.795 percentage-point MAE against published paddy
+  sorption lab data) and kept strictly separate from manual moisture samples.
+- Gas readings in simulation are proxies; the system cannot directly detect
+  mycotoxins, aflatoxins, or pests, and never replaces independent lab testing.

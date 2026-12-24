@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="1120" height="620" role="img" aria-label="Smart Storage Guardian 8-Sensor ESP32 Wiring and Telemetry Map">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071624"/>
+      <stop offset="100%" stop-color="#0d253a"/>
+    </linearGradient>
+    <linearGradient id="mcuGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#133854"/>
+      <stop offset="100%" stop-color="#0b2236"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1120" height="620" rx="18" fill="url(#bgGrad)"/>
+  <text x="36" y="44" fill="#68eeff" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Smart Storage Guardian (PS-07) — 8-Sensor ESP32 Wiring &amp; Telemetry Map</text>
+  <text x="36" y="68" fill="#9fc4da" font-family="Segoe UI, Arial, sans-serif" font-size="13.5">Dual I2C SHT31 Air Nodes + 3× DS18B20 1-Wire Grain Core Probes + 2× ADC1 CO₂ Gas Proxies + Local Rack Alarm</text>
+
+  <!-- Left Column: Dual I2C SHT31 Ambient Air Sensors -->
+  <rect x="34" y="96" width="305" height="240" rx="14" fill="#0c2133" stroke="#38bdf8" stroke-opacity="0.45"/>
+  <text x="52" y="123" fill="#7dd3fc" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">3× SHT31 Aisle Air Temp / RH (I2C)</text>
+
+  <rect x="50" y="138" width="273" height="54" rx="9" fill="#102c44" stroke="#38bdf8" stroke-opacity="0.35"/>
+  <text x="64" y="160" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">sht_u · ZONE-UPPER (0x44)</text>
+  <text x="64" y="179" fill="#9cc3d8" font-family="Consolas, monospace" font-size="12">Wire0: SDA→GPIO21, SCL→GPIO22</text>
+
+  <rect x="50" y="202" width="273" height="54" rx="9" fill="#102c44" stroke="#38bdf8" stroke-opacity="0.35"/>
+  <text x="64" y="224" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">sht_m · ZONE-MID (0x45)</text>
+  <text x="64" y="243" fill="#9cc3d8" font-family="Consolas, monospace" font-size="12">Wire0: SDA→GPIO21, SCL→GPIO22</text>
+
+  <rect x="50" y="266" width="273" height="54" rx="9" fill="#102c44" stroke="#a855f7" stroke-opacity="0.5"/>
+  <text x="64" y="288" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">sht_l · ZONE-LOWER (0x44)</text>
+  <text x="64" y="307" fill="#d8b4fe" font-family="Consolas, monospace" font-size="12">Wire1: SDA→GPIO32, SCL→GPIO33</text>
+
+  <!-- Left Bottom: 2x CO2 Gas Proxy ADC1 -->
+  <rect x="34" y="356" width="305" height="166" rx="14" fill="#0c2133" stroke="#f59e0b" stroke-opacity="0.45"/>
+  <text x="52" y="383" fill="#fcd34d" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">2× CO₂ Respiration Gas Proxy (ADC1)</text>
+
+  <rect x="50" y="398" width="273" height="50" rx="9" fill="#102c44" stroke="#f59e0b" stroke-opacity="0.35"/>
+  <text x="64" y="419" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">co2_m · ZONE-MID (400–2000 ppm)</text>
+  <text x="64" y="437" fill="#fde68a" font-family="Consolas, monospace" font-size="12">SIG → GPIO34 (ADC1_CH6, Wi-Fi safe)</text>
+
+  <rect x="50" y="458" width="273" height="50" rx="9" fill="#102c44" stroke="#f59e0b" stroke-opacity="0.35"/>
+  <text x="64" y="479" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">co2_l · ZONE-LOWER (400–2000 ppm)</text>
+  <text x="64" y="497" fill="#fde68a" font-family="Consolas, monospace" font-size="12">SIG → GPIO35 (ADC1_CH7) · Upper=null</text>
+
+  <!-- Center: ESP32 DevKit V1 -->
+  <rect x="404" y="128" width="290" height="364" rx="18" fill="url(#mcuGrad)" stroke="#68eeff" stroke-width="2"/>
+  <text x="549" y="162" text-anchor="middle" fill="#68eeff" font-family="Segoe UI, Arial, sans-serif" font-size="19" font-weight="700">ESP32 DevKit V1</text>
+  <text x="549" y="183" text-anchor="middle" fill="#a8d1e7" font-family="Consolas, monospace" font-size="12.5">circuit/sketch.ino (115200 baud)</text>
+
+  <rect x="426" y="202" width="246" height="122" rx="10" fill="#081a29" stroke="#ffffff" stroke-opacity="0.16"/>
+  <text x="440" y="225" fill="#7ef5c4" font-family="Consolas, monospace" font-size="12.5">• Sensirion CRC-8 I2C check</text>
+  <text x="440" y="247" fill="#7ef5c4" font-family="Consolas, monospace" font-size="12.5">• Sub-sensor fault isolation</text>
+  <text x="440" y="269" fill="#7ef5c4" font-family="Consolas, monospace" font-size="12.5">• NTP + UTC epoch fallback</text>
+  <text x="440" y="291" fill="#7ef5c4" font-family="Consolas, monospace" font-size="12.5">• Random seq_id anti-collision</text>
+  <text x="440" y="313" fill="#7ef5c4" font-family="Consolas, monospace" font-size="12.5">• 3-zone JSON frame / 4.0s</text>
+
+  <!-- Local Alarm Actuators inside/under MCU -->
+  <rect x="426" y="340" width="246" height="72" rx="10" fill="#1b1c30" stroke="#fb7185" stroke-opacity="0.55"/>
+  <text x="440" y="363" fill="#fda4af" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">Local Rack Alarm Twin</text>
+  <text x="440" y="383" fill="#ffe4e6" font-family="Consolas, monospace" font-size="12">LED + 220Ω → GPIO25</text>
+  <text x="440" y="401" fill="#ffe4e6" font-family="Consolas, monospace" font-size="12">Piezo Buzzer → GPIO26</text>
+
+  <rect x="426" y="426" width="246" height="48" rx="10" fill="#092d29" stroke="#34d399" stroke-opacity="0.55"/>
+  <text x="549" y="447" text-anchor="middle" fill="#a7f3d0" font-family="Segoe UI, Arial, sans-serif" font-size="12.5" font-weight="700">Power Rail: 3V3 &amp; GND</text>
+  <text x="549" y="464" text-anchor="middle" fill="#6ee7b7" font-family="Consolas, monospace" font-size="11.5">3× 4.7 kΩ OneWire pull-ups to 3V3</text>
+
+  <!-- Right Top: 3x DS18B20 Core Probes -->
+  <rect x="758" y="96" width="328" height="232" rx="14" fill="#0c2133" stroke="#34d399" stroke-opacity="0.5"/>
+  <text x="776" y="123" fill="#6ee7b7" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">3× DS18B20 Grain-Core Probes (1-Wire)</text>
+
+  <rect x="774" y="138" width="296" height="52" rx="9" fill="#102c44" stroke="#34d399" stroke-opacity="0.35"/>
+  <text x="788" y="159" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">probe_u · Bay A Core (29.0°C)</text>
+  <text x="788" y="178" fill="#a7f3d0" font-family="Consolas, monospace" font-size="12">DQ → GPIO18 (+ 4.7 kΩ pull-up)</text>
+
+  <rect x="774" y="198" width="296" height="52" rx="9" fill="#102c44" stroke="#34d399" stroke-opacity="0.35"/>
+  <text x="788" y="219" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">probe_m · Bay B Core (29.5→42.0°C)</text>
+  <text x="788" y="238" fill="#a7f3d0" font-family="Consolas, monospace" font-size="12">DQ → GPIO19 (+ 4.7 kΩ pull-up)</text>
+
+  <rect x="774" y="258" width="296" height="52" rx="9" fill="#102c44" stroke="#34d399" stroke-opacity="0.35"/>
+  <text x="788" y="279" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="700">probe_l · Bay C Core (28.5°C)</text>
+  <text x="788" y="298" fill="#a7f3d0" font-family="Consolas, monospace" font-size="12">DQ → GPIO4  (+ 4.7 kΩ pull-up)</text>
+
+  <!-- Right Bottom: Ingestion & Sync Paths -->
+  <rect x="758" y="348" width="328" height="174" rx="14" fill="#0c2133" stroke="#68eeff" stroke-opacity="0.5"/>
+  <text x="776" y="375" fill="#68eeff" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="700">FastAPI Ingestion &amp; Live 3D Twin</text>
+  <text x="776" y="400" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">1. Chrome Bridge MV3 (Serial → :8000)</text>
+  <text x="776" y="423" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">2. Manual JSON Paste (Insights Drawer)</text>
+  <text x="776" y="446" fill="#e6f6ff" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">3. Direct HTTPS POST (cloudflared)</text>
+  <rect x="774" y="462" width="296" height="44" rx="8" fill="#081a29" stroke="#68eeff" stroke-opacity="0.35"/>
+  <text x="922" y="489" text-anchor="middle" fill="#7ef5c4" font-family="Consolas, monospace" font-size="12.5" font-weight="700">POST /api/readings → /ws/live</text>
+
+  <!-- Wiring Connectors -->
+  <path d="M339 195 H404" stroke="#38bdf8" stroke-width="3"/>
+  <path d="M339 293 H404" stroke="#a855f7" stroke-width="3"/>
+  <path d="M339 435 H404" stroke="#f59e0b" stroke-width="3"/>
+  <path d="M694 224 H758" stroke="#34d399" stroke-width="3"/>
+  <path d="M694 435 H758" stroke="#68eeff" stroke-width="3" stroke-dasharray="7 4"/>
+
+  <text x="560" y="592" text-anchor="middle" fill="#89aec4" font-family="Segoe UI, Arial, sans-serif" font-size="12">Environmental spoilage-risk early warning only — physical sensor calibration and independent laboratory testing are required for grain quality decisions.</text>
+</svg>

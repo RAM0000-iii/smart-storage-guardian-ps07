@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "author": "Smart Storage Guardian - Member 1",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-devkit-c-v4",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht_upper",
+      "top": -150,
+      "left": -180,
+      "attrs": {
+        "temperature": "28.4",
+        "humidity": "61.5"
+      }
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht_mid",
+      "top": -150,
+      "left": -30,
+      "attrs": {
+        "temperature": "27.4",
+        "humidity": "63.8"
+      }
+    },
+    {
+      "type": "wokwi-dht22",
+      "id": "dht_lower",
+      "top": -150,
+      "left": 120,
+      "attrs": {
+        "temperature": "26.5",
+        "humidity": "65.2"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_green",
+      "top": 40,
+      "left": 150,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_green",
+      "top": 25,
+      "left": 230,
+      "attrs": {
+        "color": "green",
+        "label": "SAFE"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_red",
+      "top": 100,
+      "left": 150,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "led_red",
+      "top": 85,
+      "left": 230,
+      "attrs": {
+        "color": "red",
+        "label": "RISK/FAULT"
+      }
+    },
+    {
+      "type": "wokwi-buzzer",
+      "id": "bz1",
+      "top": 150,
+      "left": 190,
+      "attrs": {
+        "volume": "0.15"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "btn_fault",
+      "top": 90,
+      "left": -160,
+      "attrs": {
+        "color": "red",
+        "label": "INJECT FAULT"
+      }
+    }
+  ],
+  "connections": [
+    [ "esp:TX", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX", "$serialMonitor:TX", "", [] ],
+
+    [ "esp:3V3", "dht_upper:VCC", "red", [ "h-20", "v-40" ] ],
+    [ "esp:GND.1", "dht_upper:GND", "black", [ "h-30", "v-40" ] ],
+    [ "esp:4", "dht_upper:SDA", "green", [ "h0" ] ],
+
+    [ "esp:3V3", "dht_mid:VCC", "red", [ "v-40" ] ],
+    [ "esp:GND.1", "dht_mid:GND", "black", [ "v-40" ] ],
+    [ "esp:16", "dht_mid:SDA", "cyan", [ "h0" ] ],
+
+    [ "esp:3V3", "dht_lower:VCC", "red", [ "h20", "v-40" ] ],
+    [ "esp:GND.2", "dht_lower:GND", "black", [ "h20", "v-40" ] ],
+    [ "esp:17", "dht_lower:SDA", "blue", [ "h0" ] ],
+
+    [ "esp:18", "r_green:1", "limegreen", [ "h20" ] ],
+    [ "r_green:2", "led_green:A", "limegreen", [ "h10" ] ],
+    [ "led_green:C", "esp:GND.2", "black", [ "v20" ] ],
+
+    [ "esp:19", "r_red:1", "orange", [ "h20" ] ],
+    [ "r_red:2", "led_red:A", "orange", [ "h10" ] ],
+    [ "led_red:C", "esp:GND.2", "black", [ "v20" ] ],
+
+    [ "esp:21", "bz1:2", "purple", [ "h30" ] ],
+    [ "bz1:1", "esp:GND.2", "black", [ "h-20" ] ],
+
+    [ "esp:22", "btn_fault:1.l", "yellow", [ "h-30" ] ],
+    [ "btn_fault:2.l", "esp:GND.1", "black", [ "h20" ] ]
+  ],
+  "dependencies": {}
+}

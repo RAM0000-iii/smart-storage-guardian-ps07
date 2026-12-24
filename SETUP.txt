@@ -1,0 +1,75 @@
+================================================================================
+  SMART STORAGE GUARDIAN (PS-07) — WINDOWS TEAMMATE SETUP GUIDE
+================================================================================
+
+1. PREREQUISITES
+----------------
+- Windows 10 or Windows 11
+- Python 3.10 or newer installed from https://www.python.org/downloads/
+  (During installation, make sure "Add python.exe to PATH" is checked.)
+- Google Chrome or Microsoft Edge
+
+Verify Python is available by opening PowerShell and running:
+    python --version
+
+
+2. FIRST-TIME SETUP (RUN ONCE)
+------------------------------
+1) Unzip Smart_Storage_Guardian_Team_Share.zip to a folder on your PC
+   (for example: C:\Smart_Storage_Guardian).
+2) Open PowerShell inside the unzipped project folder (the folder that contains
+   SETUP.txt, start_demo.bat, and requirements.txt).
+3) Copy and paste these three commands one by one:
+
+    python -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install --upgrade pip
+    .\.venv\Scripts\pip.exe install -r requirements.txt
+
+Wait for the packages to finish installing. You only need to do this once.
+
+
+3. RUNNING THE APP (EVERY TIME)
+-------------------------------
+1) Double-click start_demo.bat in the project folder.
+   - A black terminal window will open and start the server on port 8000.
+   - Leave this window open while using the app.
+2) Open Chrome or Edge and go to:
+       http://127.0.0.1:8000/
+3) If the browser ever shows an older cached screen, press:
+       Ctrl + F5
+
+
+4. DATABASE & ENVIRONMENT NOTE (NO .env REQUIRED)
+-------------------------------------------------
+- No .env file is required to run the app!
+- Out of the box, Smart Storage Guardian automatically creates and runs on a
+  fresh local SQLite database (backend/smart_storage.db) with demo data seeded
+  automatically.
+- Optional cloud settings (Supabase PostgreSQL and ESP32 hardware API key) are
+  documented in backend/.env.example. If you ever want to connect to Supabase,
+  copy backend/.env.example to backend/.env and fill in your own credentials.
+
+
+5. QUICK TROUBLESHOOTING
+------------------------
+- How to stop the server:
+  Click inside the black terminal window and press Ctrl + C (or close the
+  terminal window).
+
+- If port 8000 is already busy ("address already in use" / WinError 10048):
+  Option A: Close any older Smart Storage Guardian terminal window running on
+            port 8000.
+  Option B: Find what is using port 8000 in PowerShell:
+                netstat -ano | findstr :8000
+            Then stop that process ID (replace <PID>):
+                taskkill /PID <PID> /F
+  Option C: Start the app on a different port (e.g. 8080) from PowerShell:
+                .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8080
+            Then open http://127.0.0.1:8080/ in your browser.
+
+- How to run manually from PowerShell to see live server logs:
+      .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+
+- If "python" is not recognized in PowerShell:
+  Try "py -3 -m venv .venv" instead, or reinstall Python with "Add Python to
+  PATH" checked, then reopen PowerShell.

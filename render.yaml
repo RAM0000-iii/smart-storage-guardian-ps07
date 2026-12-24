@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: smart-storage-guardian
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: DEVICE_API_KEY
+        sync: false
+      - key: ALLOW_SQLITE_FALLBACK
+        value: "true"
+      - key: GUARDIAN_STALE_SECONDS
+        value: "90.0"
+      - key: GUARDIAN_HARDWARE_LEASE_SECONDS
+        value: "120.0"

@@ -1,0 +1,6 @@
+{
+  "method": "FastAPI TestClient, SQLite, 5 warmups, single offline sensor, no network",
+  "n": 100,
+  "median_ms": 7.5644,
+  "p95_ms": 9.6777
+}

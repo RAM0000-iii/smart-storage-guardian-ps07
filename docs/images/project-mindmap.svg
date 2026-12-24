@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 640" width="1160" height="640" role="img" aria-label="Smart Storage Guardian PS-07 Six-Branch Project Mind Map">
+  <defs>
+    <linearGradient id="mmBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#061421"/>
+      <stop offset="100%" stop-color="#0e263b"/>
+    </linearGradient>
+    <linearGradient id="hubBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0a6699"/>
+      <stop offset="100%" stop-color="#0c3b5e"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1160" height="640" rx="18" fill="url(#mmBg)"/>
+  <text x="580" y="42" text-anchor="middle" fill="#68eeff" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Smart Storage Guardian (PS-07) — System Architecture Mind Map</text>
+
+  <!-- Curved Branch Connectors -->
+  <path d="M445 290 C390 245, 365 165, 335 165" fill="none" stroke="#38bdf8" stroke-width="3.2"/>
+  <path d="M435 320 C380 320, 365 335, 335 335" fill="none" stroke="#f59e0b" stroke-width="3.2"/>
+  <path d="M445 350 C390 395, 365 505, 335 505" fill="none" stroke="#34d399" stroke-width="3.2"/>
+  <path d="M715 290 C770 245, 795 165, 825 165" fill="none" stroke="#a78bfa" stroke-width="3.2"/>
+  <path d="M725 320 C780 320, 795 335, 825 335" fill="none" stroke="#fb7185" stroke-width="3.2"/>
+  <path d="M715 350 C770 395, 795 505, 825 505" fill="none" stroke="#2dd4bf" stroke-width="3.2"/>
+
+  <!-- Central Node -->
+  <rect x="435" y="256" width="290" height="128" rx="22" fill="url(#hubBg)" stroke="#68eeff" stroke-width="2.5"/>
+  <text x="580" y="302" text-anchor="middle" fill="#ffffff" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">Smart Storage Guardian</text>
+  <text x="580" y="328" text-anchor="middle" fill="#9beeff" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="600">AICUXORA • Agriculture PS-07</text>
+  <text x="580" y="354" text-anchor="middle" fill="#d7f3ff" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">3-Zone Paddy &amp; Wheat Early-Warning Twin</text>
+
+  <!-- Branch 1: Top Left -->
+  <rect x="35" y="92" width="300" height="132" rx="14" fill="#0b2235" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="1.6"/>
+  <text x="53" y="120" fill="#7dd3fc" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700">1. 8-Sensor ESP32 &amp; Wokwi Bridge</text>
+  <text x="53" y="145" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 3× SHT31 Air Temp/RH (Wire + Wire1)</text>
+  <text x="53" y="167" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 3× DS18B20 Core Probes + 2× CO₂ ADC1</text>
+  <text x="53" y="189" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Chrome MV3 Bridge, Paste &amp; cloudflared</text>
+  <text x="53" y="210" fill="#93c5fd" font-family="Segoe UI, Arial, sans-serif" font-size="12">• 18s Wokwi Pause Pill &amp; 120s HW Lease</text>
+
+  <!-- Branch 2: Mid Left -->
+  <rect x="35" y="264" width="300" height="132" rx="14" fill="#0b2235" stroke="#f59e0b" stroke-opacity="0.65" stroke-width="1.6"/>
+  <text x="53" y="292" fill="#fcd34d" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700">2. Fault Guard &amp; Reliability</text>
+  <text x="53" y="317" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 6-Mode Fault Taxonomy &amp; Quarantine</text>
+  <text x="53" y="339" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Offline / Stuck / Out-of-Range Triage</text>
+  <text x="53" y="361" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• DATA_UNAVAILABLE (428/428 Safe)</text>
+  <text x="53" y="382" fill="#fde68a" font-family="Segoe UI, Arial, sans-serif" font-size="12">• Zero False Spoilage Alarms on Faults</text>
+
+  <!-- Branch 3: Bottom Left -->
+  <rect x="35" y="436" width="300" height="132" rx="14" fill="#0b2235" stroke="#34d399" stroke-opacity="0.65" stroke-width="1.6"/>
+  <text x="53" y="464" fill="#6ee7b7" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700">3. Storage Physics &amp; Field Check</text>
+  <text x="53" y="489" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• ASABE EMC Proxy (0.795% Lab MAE)</text>
+  <text x="53" y="511" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Magnus-Tetens Dew-Point Margin</text>
+  <text x="53" y="533" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 3D MAD Spatial Hotspot Localization</text>
+  <text x="53" y="554" fill="#a7f3d0" font-family="Segoe UI, Arial, sans-serif" font-size="12">• field_check.py CSV Meter Verification</text>
+
+  <!-- Branch 4: Top Right -->
+  <rect x="825" y="92" width="300" height="132" rx="14" fill="#0b2235" stroke="#a78bfa" stroke-opacity="0.65" stroke-width="1.6"/>
+  <text x="843" y="120" fill="#c4b5fd" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700">4. Hybrid ML, ARIMA &amp; TreeSHAP</text>
+  <text x="843" y="145" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 12h Random Forest (94.99% Held-Out F1)</text>
+  <text x="843" y="167" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Exact TreeSHAP Feature Attribution</text>
+  <text x="843" y="189" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• EWMA / CUSUM + ARIMA Breach ETA</text>
+  <text x="843" y="210" fill="#ddd6fe" font-family="Segoe UI, Arial, sans-serif" font-size="12">• IsolationForest Multivariate Anomaly</text>
+
+  <!-- Branch 5: Mid Right -->
+  <rect x="825" y="264" width="300" height="132" rx="14" fill="#0b2235" stroke="#fb7185" stroke-opacity="0.65" stroke-width="1.6"/>
+  <text x="843" y="292" fill="#fda4af" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700">5. 3D Warehouse &amp; EN / తెలుగు UI</text>
+  <text x="843" y="317" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Three.js Digital Twin + Thermal X-Ray</text>
+  <text x="843" y="339" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Pulsing 3D hotspotHalo on Core Nodes</text>
+  <text x="843" y="361" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 1-Click Normal / Hotspot / Fault Strip</text>
+  <text x="843" y="382" fill="#fecdd3" font-family="Segoe UI, Arial, sans-serif" font-size="12">• 100% English + Telugu (తెలుగు) Parity</text>
+
+  <!-- Branch 6: Bottom Right -->
+  <rect x="825" y="436" width="300" height="132" rx="14" fill="#0b2235" stroke="#2dd4bf" stroke-opacity="0.65" stroke-width="1.6"/>
+  <text x="843" y="464" fill="#5eead4" font-family="Segoe UI, Arial, sans-serif" font-size="15.5" font-weight="700">6. Cloud/Local DB &amp; 24h Planner</text>
+  <text x="843" y="489" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Supabase PostgreSQL + SQLite WAL</text>
+  <text x="843" y="511" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• Immutable QR Traceability &amp; CSV Ledger</text>
+  <text x="843" y="533" fill="#dceefb" font-family="Segoe UI, Arial, sans-serif" font-size="12.5">• 24h Drying vs. Aeration What-If Plan</text>
+  <text x="843" y="554" fill="#99f6e4" font-family="Segoe UI, Arial, sans-serif" font-size="12">• Multi-Warehouse Fleet Feeds (/api/fleet)</text>
+
+  <text x="580" y="610" text-anchor="middle" fill="#8bb0c6" font-family="Segoe UI, Arial, sans-serif" font-size="12">Synthetic benchmark evaluation only — physical probe calibration, manual moisture sampling, and laboratory testing remain required.</text>
+</svg>

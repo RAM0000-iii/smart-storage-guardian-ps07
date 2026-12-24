@@ -1,0 +1,26 @@
+{
+  "offsets_c": {
+    "ESP32-HW-U1": 0.0,
+    "ESP32-HW-M1": 0.0,
+    "ESP32-HW-L1": 0.0,
+    "WOKWI-ESP32-U1": 0.0,
+    "WOKWI-ESP32-M1": 0.0,
+    "WOKWI-ESP32-L1": 0.0,
+    "VSIM-ESP32-U1": 0.0,
+    "VSIM-ESP32-M1": 0.0,
+    "VSIM-ESP32-L1": 0.0
+  },
+  "moisture_adc": {
+    "dry_air_adc": 3250,
+    "wet_saturated_adc": 1280,
+    "dry_mc_pct": 8.5,
+    "wet_mc_pct": 25.5
+  },
+  "mq135": {
+    "rl_kohm": 10.0,
+    "r0_clean_air_kohm": 76.63,
+    "vcc_volts": 3.3,
+    "warmup_seconds": 20.0,
+    "ma_window": 5
+  }
+}

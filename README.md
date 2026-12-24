@@ -1,77 +1,135 @@
-# Smart Storage Guardian
+# Smart Storage Guardian | PS-07
 
-**AICUXORA · Agriculture · PS-07 · Round 1**
+**AICUXORA • Agriculture • Round 1 — Early-Warning Environmental Spoilage, Moisture Proxy & Inspection Triage System**
 
-Which part of a paddy batch needs inspection first? Smart Storage Guardian compares air, humidity, grain temperature and gas proxies across three zones. It flags changes, explains the warning and helps operators decide where to inspect. A sensor fault is shown separately from a storage warning.
+**[Technical Architecture & Reports](backend/README.md)** · **[Benchmark Metrics (`benchmark_metrics.json`)](backend/reports/benchmark_metrics.json)** · **[Run Wokwi Virtual Circuit](https://wokwi.com/projects/484260741858934785)** · **[Standalone 3D HTML Preview](outputs/Guardian-Warehouse.html)** · **[Teammate Setup (`SETUP.txt`)](SETUP.txt)** · **[Live Presentation Runbook (`PRESENTATION.txt`)](PRESENTATION.txt)**
 
-[**Download the complete Windows demo**](https://github.com/RAM0000-iii/smart-storage-guardian-ps07/raw/refs/heads/main/PS07-Final-Submission.zip) · [Technical presentation](PS07-Technical.pdf) · [Wokwi circuit](https://wokwi.com/projects/484260741858934785) · [Source ZIP](https://github.com/RAM0000-iii/smart-storage-guardian-ps07/raw/refs/heads/main/Guardian-Source.zip)
+![Smart Storage Guardian 6-Branch Architecture Mind Map](docs/images/project-mindmap.svg)
 
-![Cutaway view of the 3D warehouse with paddy stacks and eight sensor positions](Warehouse.png)
+---
 
-## Run the prototype
+## 1. 30-Second Problem & Solution Overview
 
-1. Extract **PS07-Final-Submission.zip** to a short folder such as **C:/Guardian** on Windows x64 with Python 3.12 x64 installed. Keep the files together.
-2. Double-click **PRESENT-OFFLINE.bat** and leave the terminal open. Follow the local URL shown there. Under **Sensor feed**, choose **Normal**, **Hotspot** and **Sensor fault**. Wait for two updates after each change.
-3. For live simulation, stop the offline server with Ctrl+C. In Chrome, open chrome://extensions, enable Developer mode and load the extracted **Bridge** folder as an unpacked extension. Disable any older copy first.
-4. Run **PRESENT.bat**. Press Play in Wokwi and keep the serial monitor and warehouse visible side by side. Wait for the ESP32 clock to synchronize. Look for **Wokwi synced** and an increasing frame count.
-5. Change the middle DS18B20 probe from 29.5 °C to 42 °C, observe the zone warning, then restore 29.5 °C. Stop the simulation to demonstrate the pause indicator. Allow 21 seconds before using the offline feed.
+**The Problem:** Traditional grain warehouses rely on manual probing or fixed single-point alarms (`T > 35°C` or `RH > 75%`). Fixed thresholds warn late after internal self-heating has already spread, fire nuisance alarms during brief door-opening gusts, and stay dangerously silent when a sensor disconnects or drifts.
 
-For a quick visual tour, download [Warehouse-Preview.html](https://github.com/RAM0000-iii/smart-storage-guardian-ps07/raw/refs/heads/main/Warehouse-Preview.html) and open it locally. It runs without the backend. Use the full ZIP for live decisions.
+**The Solution:** **Smart Storage Guardian** instruments a 3-zone grain warehouse (`ZONE-UPPER`, `ZONE-MID`, `ZONE-LOWER`) with an 8-sensor ESP32 layout (3× SHT31 aisle air Temp/RH nodes, 3× deep-stack DS18B20 grain-core probes, and 2× low-mounted CO₂ respiration gas proxy channels) connected to a single-origin FastAPI + WebSocket + Three.js 3D digital twin:
+- **Fault Guard First:** Missing, offline, flatlined, or out-of-bounds readings are quarantined immediately as `DATA_UNAVAILABLE` (amber stripes, zero false spoilage alarms, withheld projections) so broken hardware is never reported as safe grain.
+- **Physics + ML + 3D Spatial Triage:** Combines Magnus-Tetens dew-point margin, ASABE Modified Henderson/Chung-Pfost equilibrium moisture content (EMC) proxy, 3D MAD spatial hotspot localization (`hotspotHalo`), EWMA/CUSUM + ARIMA trend forecasting, `IsolationForest` anomaly scoring, and an exact TreeSHAP-explained 12-hour Random Forest classifier.
+- **100% English + Telugu (`తెలుగు`) Operator Parity:** Every 3D pin, quick-demo control, 18-second Wokwi sync/pause pill, explainable alert, inspection audit ledger, and 24-hour What-If intervention planner renders bilingually (`EN`, `తెలుగు`, or `Both`).
 
-![Middle-zone SHT31 in the warehouse, annotated with sample readings](Mid-Air-Sensor.png)
+| 3D Warehouse Cutaway & 8 Physical Sensors | Thermal X-Ray, 3D Hotspot Halo & Insights Drawer |
+| :---: | :---: |
+| ![3D Warehouse Cutaway View](docs/images/warehouse-cutaway.png) | ![Interior Thermal X-Ray and Insights](docs/images/interior-thermal-insights.png) |
 
-*Both images are annotated renders from the website’s Three.js scene. The interior view uses a simulated middle-zone reading from the live run.*
+> **Standalone Visual Preview:** Double-click [`outputs/Guardian-Warehouse.html`](outputs/Guardian-Warehouse.html) directly in Chrome or Edge to explore the interactive 3D warehouse offline. *(Note: the standalone HTML file is a visual preview using local mock data and does not run the live FastAPI risk engine.)*
 
-## Circuit
+---
 
-![ESP32 signal map showing I2C humidity sensors, three grain probes, gas dials and local alarms](ESP32-Circuit.svg)
+## 2. Quick Setup & One-Click Launchers (Python 3.10–3.14)
 
-The schematic groups signals by function. The source ZIP includes the exact wiring in **serial-demo/diagram.json** and the sketch in **serial-demo/sketch.ino**. The two potentiometers simulate gas response. They are not calibrated gas instruments.
+No `.env` file or cloud account is required—out of the box, the server persists to Supabase PostgreSQL when configured in `backend/.env` and automatically falls back to local SQLite WAL (`backend/smart_storage.db`).
 
-## Project mind map
+### First-Time Setup (Windows PowerShell)
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\pip.exe install -r requirements.txt
+```
 
-![Six branches cover sensing, transmission, data quality, forecasting, inspection and evidence](Project-Mind-Map.svg)
+### One-Click & CLI Launchers (`0.0.0.0:8000`)
+```powershell
+# 1. Portable One-Click Offline Local SQLite Launcher (opens http://127.0.0.1:8000/):
+.\PRESENT-OFFLINE.bat
 
-## Demonstration evidence
+# 2. Portable One-Click Persistent Launcher (Supabase if configured, else SQLite):
+.\PRESENT.bat
 
-During a Wokwi run on 24 December 2026, the 3D dashboard acknowledged frames 4–7 after a pause. Each frame had three matching database records. The final frame contained the following values.
+# 3. Classic Uvicorn Console Launcher (or clean isolated temporary DB reset):
+.\start_demo.bat
+.\.venv\Scripts\python.exe -B present.py --offline --fresh-demo
+```
 
-| Zone | Air | Relative humidity | Grain probe | Sequence | Risk |
-| --- | ---: | ---: | ---: | ---: | --- |
-| Upper | 28.4 °C | 61.5% | 29.0 °C | 641691 | Low |
-| Middle | 29.0 °C | 62.0% | 29.5 °C | 641692 | Low |
-| Lower | 27.8 °C | 63.0% | 28.5 °C | 641693 | Low |
+### macOS / Linux
+```bash
+python3 -m venv .venv
+./.venv/bin/pip install --upgrade pip
+./.venv/bin/pip install -r requirements.txt
+./.venv/bin/python -B present.py --offline
+```
 
-The repeatable bridge test uses a simulated serial display and renderer with real HTTP and WebSocket connections. It checks missed updates, faults, pauses and reconnection. Wokwi can pause when hidden. The dashboard stops showing a fresh feed after 18 seconds without a new frame.
+---
 
-| Synthetic evaluation | Guardian | Fixed alarms |
-| --- | ---: | ---: |
-| Held-out scenario F1 | 94.99% | 66.86% |
-| False-positive rate | 1.32% | 0.11% |
-| Separate future air-threshold challenge F1 | 42.56% | 30.49% |
+## 3. 60-Second Offline Judge Demo Walkthrough
 
-All 428 simulated fault intervals passed the fault check. The rising-humidity example gave 11.17 hours of warning over the fixed alarm. This is one scenario. The separate future-event challenge used 6,048 overlapping windows and achieved only 28.68% forest recall. The backend test measured a median of 2.69 ms and a 95th percentile of 4.21 ms for 100 offline-sensor requests, excluding the network. See **backend/reports** in the archive for the test definitions.
+1. **Instant 3-State Transitions (`Normal -> Hotspot -> Sensor Fault`):**
+   - Use the top **Demo** strip (`Normal` · `Hotspot` · `Sensor Fault`):
+     - Click **Normal** → all 3 zones settle to **`LOW`** (green LEDs) within 2 frames.
+     - Click **Hotspot** → `ZONE-MID` rises to **`HIGH`** (`42.0°C` grain core probe, `34.8°C` air, `76.5%` RH, `1320 ppm` CO₂) within 2 frames and activates the pulsing red 3D **`hotspotHalo`** on the Mid Core Probe (`Explore` or scroll inside + `Thermal X-Ray`).
+     - Click **Sensor Fault** → `ZONE-MID` isolates as **`DATA_UNAVAILABLE`** (amber/slate striped stacks, amber fault LED, zero false spoilage alerts). Click **Normal** (or **Stop**) when ready to inspect planning.
+2. **Explainable Insights & Exact TreeSHAP:**
+   - Click **Insights** (top-left toolbar) → expand **Why this score?** on any zone to inspect exact **TreeSHAP** percentage-point contributions, ASABE EMC %, dew-point margin, `IsolationForest` score, and EWMA/CUSUM/ARIMA trends.
+3. **24-Hour What-If Drying / Aeration Simulator:**
+   - Inside **Insights → Compare actions · 24 hours**, compare **Drying** vs. **Aeration** vs. **No action** (optionally pulling live Medchal weather or manual outdoor °C/RH) to see 24h projected peak risk, dew-point aeration safety gating, and exposed inventory (`₹`). *(Automatically withheld when any zone is `DATA_UNAVAILABLE`.)*
+4. **English + Telugu (`తెలుగు`) Parity & Multi-Warehouse Feeds:**
+   - Switch the top-right language selector between **`EN`**, **`తెలుగు`**, and **`Both`**.
+   - Inside **Insights → Additional warehouses**, click **Send two demo frames** and **Check feeds** (`/api/fleet`) to inspect independent multi-warehouse batch streams, or visit **Alarm Race & Proof** and **Alerts & Log** for QR traceability and immutable audit export.
 
-**Scope.** This is a simulation-first inspection aid. Estimated equilibrium moisture differs from direct grain-moisture measurement. The prototype cannot confirm pests, spoilage, grain safety or mycotoxins. Physical calibration and laboratory validation are pending.
+---
 
-## Source and tests
+## 4. Live Wokwi ESP32 Simulation & Verified Sync Proof
 
-The repository root includes review copies. Extract **Guardian-Source.zip** for the full project without the Windows runtime packages. Run these commands inside the extracted folder with Python 3.12 and Node.js 22.
+![8-Sensor ESP32 Wiring and Telemetry Map](docs/images/esp32-circuit-map.svg)
 
-~~~powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -B test_sync.py
-.\.venv\Scripts\python.exe -B test_decisions.py
+Open the 8-sensor ESP32 circuit ([`circuit/sketch.ino`](circuit/sketch.ino)) at **[https://wokwi.com/projects/484260741858934785](https://wokwi.com/projects/484260741858934785)** and click **Play**. Choose whichever connection path you prefer:
+
+- **Option A — Manual Serial JSON Paste (Zero Setup):** Copy any complete single-line 3-zone JSON array `[...]` from the Wokwi Serial Monitor into **Insights → Wokwi connection → Import three zones**.
+- **Option B — Optional Chrome `Bridge` Extension (Automatic Live Slider Sync):** Load [`tools/wokwi_bridge_extension`](tools/wokwi_bridge_extension) via `chrome://extensions` → **Developer mode** → **Load unpacked**. Keep Wokwi's Serial Monitor visible side-by-side with `http://127.0.0.1:8000/`. While packets arrive, the dashboard displays **`Wokwi synced (N frames)` / `వోక్వి సింక్ అయింది (N ఫ్రేమ్‌లు)`** and automatically switches to **`Wokwi paused (>18s)` / `వోక్వి విరామం (>18 సె.)`** if Wokwi is paused or backgrounded for >18 seconds (while keeping the 120s hardware safety lease intact).
+- **Option C — `cloudflared` Quick Tunnel / Wokwi Private Gateway:** Expose port `8000` (`cloudflared tunnel --url http://127.0.0.1:8000`) and point `API_URL` in [`circuit/sketch.ino`](circuit/sketch.ino) or the Chrome Bridge popup to `https://<your-tunnel>.trycloudflare.com/api/readings`.
+
+### Live Wokwi Sync Proof (`backend/tests/test_bridge_http.py` / `circuit/sketch.ino`)
+
+| Wokwi Transition Step | Serial `seq_id` Triplet (`U/M/L`) | `ZONE-MID` Telemetry (`source_mode="wokwi_esp32"`) | HTTP & WS Delivery | Evaluated `ZONE-MID` Risk & 3D Twin State |
+| :--- | :--- | :--- | :--- | :--- |
+| **1. Baseline Normal** | `600101` · `600102` · `600103` | Air `29.0°C`, RH `62.0%`, Core **`29.5°C`**, CO₂ `462 ppm` (`status="ok"`) | `HTTP 200` (`accepted=3`) + 3 `/ws/live` events | **`LOW`** (`7.67 / 100`, 12h RF `27.95%`, Est. EMC `12.24%`, `led_m=GREEN`, Halo `Off`) |
+| **2. Mid Probe Hotspot** | `600104..600109` (2 frames, +4s) | Air `29.0°C`, RH `62.0%`, Core **`42.0°C`**, CO₂ `462 ppm` (`status="ok"`) | `HTTP 200` (`accepted=3`) + 3 `/ws/live` events | **`HIGH`** (`74.94 / 100`, 12h RF `75.42%`, `led_m=RED`, Buzzer `ON`, **3D `hotspotHalo` on Node `4`**, restores to **`LOW`** at `29.5°C`) |
+| **3. Fault Isolation & >18s Pause** | `600113` · `600114` · `600115` | `temperature_c=null`, `humidity_pct=null`, `core=null` (`status="offline"`) | `HTTP 200` (`0` false spoilage alerts; replay `duplicates_skipped=3`) | **`DATA_UNAVAILABLE`** (`led_m=AMBER_FAULT`, `ZONE-UPPER`/`LOWER` stay `LOW`; >18s idle shows `Wokwi paused (>18s)`, reconnect recovers to **`LOW`**) |
+
+---
+
+## 5. Field Moisture Validation & Automated Verification Commands
+
+Compare physical moisture-meter or oven-dry grain samples against Smart Storage Guardian's frozen ASABE EMC proxy (`compute_asabe_emc_pct`) using [`field-template.csv`](field-template.csv) and [`field_check.py`](field_check.py):
+
+```powershell
+# Evaluate field moisture CSV (prints Markdown summary of MAE, RMSE, Bias, Max Error, n):
+.\.venv\Scripts\python.exe field_check.py field-template.csv --out backend/reports/field_validation.json
+
+# Run repeatable Wokwi HTTP + WebSocket bridge test suite:
+.\.venv\Scripts\python.exe -m pytest backend/tests/test_bridge_http.py -q
+
+# Run full backend + sync + edge simulator + frontend 3D/Telugu test suites:
+.\.venv\Scripts\python.exe -m pytest backend/tests edge_sim/tests
 node frontend/test.cjs
-.\.venv\Scripts\python.exe -B test_bridge_http.py
-.\.venv\Scripts\python.exe -B present.py --offline
-~~~
+```
 
-The local history stays in guardian-session.db. Keep that file and local configuration private. For field testing, fill in field-template.csv with independent moisture readings and run field_check.py against the completed file. Third-party credits are in THIRD-PARTY.txt.
+---
 
-## Presentation materials
+## 6. Benchmark Evidence & Scientific Disclaimers
 
-[Technical PDF](PS07-Technical.pdf) · [Pitch script](PS07-Pitch.txt) · [Download the local recorder](https://github.com/RAM0000-iii/smart-storage-guardian-ps07/raw/refs/heads/main/PS07-Recorder.html)
+Reproducible artifacts live in [`backend/reports/benchmark_metrics.json`](backend/reports/benchmark_metrics.json), [`backend/reports/paddy_emc.json`](backend/reports/paddy_emc.json), and [`backend/reports/api_latency.json`](backend/reports/api_latency.json) (re-runnable via `python -m backend.train_and_benchmark` and `python -m backend.check_paddy`):
 
-The script and recorder support a one-take presentation. The team video must be recorded separately.
+| Evaluation Dimension | Fixed Threshold (`35°C` / `75% RH`) | Smart Storage Guardian (Physics + RF) |
+| :--- | :--- | :--- |
+| **Held-Out Scenario Suite F1** (`12,100` valid rows) | `66.86%` (Prec `98.30%`, Rec `50.66%`) | **`94.99%`** (Prec `90.58%`, Rec `99.85%`) |
+| **Held-Out False-Positive Rate (FPR)** | `0.11%` (`75.00%` false alarms on door gusts) | **`1.32%`** (**`0.00%`** false alarms on door gusts) |
+| **Chronological 30% Test Split F1 / FPR** (purged gap) | `54.27%` F1 / `0.11%` FPR | **`88.89%`** F1 / **`3.74%`** FPR |
+| **Early Warning Lead Time** | `0.00 h` baseline | **`+11.17 h`** (humidity creep) to **`+25.08 h`** (mid-zone hotspot) |
+| **Sensor Fault Safety Rate** (`428` fault intervals) | `0.0%` (`0 / 428` guarded) | **`100.0%`** (**`428 / 428`** isolated as `DATA_UNAVAILABLE`) |
+| **Paddy Sorption EMC Proxy Validation** (`n = 40` lab points) | — | **`0.795%` MAE** wet basis (`1.011%` RMSE vs. published Table 5 data) |
+
+### Mandatory Scientific & Operational Disclaimers
+- **Synthetic Benchmark Labels:** Classification F1, recall, FPR, and lead-time figures evaluate simulated storage trajectories and synthetic ground-truth risk labels—not multi-season physical warehouse trials.
+- **Environmental Proxy Only:** Smart Storage Guardian flags microclimate conditions (heat, humidity, condensation margin, estimated ASABE EMC proxy, and simulated CO₂/MQ-135 gas proxy) associated with grain spoilage risk. **It cannot directly detect mycotoxins, aflatoxins, or insect species.**
+- **Field Validation Required:** Physical sensor calibration, multi-point grain spear sampling, calibrated moisture-meter checks (`field_check.py`), and **independent laboratory testing** are strictly required to confirm spoilage or mycotoxin levels before any grain quality or dispatch decision.
+
+See [`THIRD-PARTY.txt`](THIRD-PARTY.txt) for open-source software credits and licenses.

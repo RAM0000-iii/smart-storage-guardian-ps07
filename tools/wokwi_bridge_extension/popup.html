@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Guardian Wokwi Bridge</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 350px;
+      padding: 14px;
+      font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: #081a28;
+      color: #e7f6ff;
+    }
+    h1 {
+      margin: 0 0 4px;
+      font-size: 15px;
+      color: #68eeff;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .sub { font-size: 11.5px; color: #9fc2d6; margin-bottom: 10px; }
+    .card {
+      background: #0f273a;
+      border: 1px solid #2b4c65;
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      text-align: center;
+      margin-bottom: 10px;
+    }
+    .metric {
+      background: #0f273a;
+      border: 1px solid #2b4c65;
+      border-radius: 9px;
+      padding: 7px 6px;
+    }
+    .metric b { display: block; font-size: 17px; color: #68eeff; }
+    .metric small { font-size: 11px; color: #9fc2d6; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: #183a52;
+      color: #bfe8ff;
+    }
+    .badge.ok { background: #0d4a34; color: #7ef5c4; }
+    .badge.err { background: #541e22; color: #ffb3b0; }
+    label { display: block; font-size: 11.5px; color: #b6d3e4; margin: 7px 0 3px; }
+    input[type="text"], input[type="password"] {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: 7px;
+      border: 1px solid #3c607a;
+      background: #071521;
+      color: #fff;
+      font: 12px/1.3 ui-monospace, Consolas, monospace;
+    }
+    .row { display: flex; gap: 6px; margin-top: 9px; flex-wrap: wrap; }
+    button {
+      cursor: pointer;
+      border: 1px solid #3f6a86;
+      background: #133952;
+      color: #e7f6ff;
+      padding: 6px 10px;
+      border-radius: 7px;
+      font: 600 12px inherit;
+    }
+    button.primary { background: #0a7490; border-color: #68eeff88; color: #fff; }
+    button:hover { filter: brightness(1.12); }
+    .status-line { font-size: 12px; word-break: break-word; margin-top: 5px; color: #d6ecf8; }
+    .zones { font-size: 11px; color: #98bfd5; margin-top: 5px; word-break: break-word; }
+    .toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>
+    <span>Guardian • Wokwi Bridge</span>
+    <span id="httpBadge" class="badge">IDLE</span>
+  </h1>
+  <div class="sub">PS-07 Live Serial Monitor → FastAPI <code>/api/readings</code></div>
+
+  <div class="metrics">
+    <div class="metric"><b id="fwdCount">0</b><small>Forwarded</small></div>
+    <div class="metric"><b id="dupCount">0</b><small>Duplicates</small></div>
+    <div class="metric"><b id="rejCount">0</b><small>Rejected (422)</small></div>
+  </div>
+
+  <div class="card">
+    <label class="toggle">
+      <input type="checkbox" id="enabledChk" checked>
+      <span>Auto-forward visible Wokwi Serial frames</span>
+    </label>
+    <div id="statusText" class="status-line">Idle — waiting for Wokwi Serial frames</div>
+    <div id="zonesText" class="zones"></div>
+  </div>
+
+  <div class="card">
+    <label for="targetUrl">Target Ingestion URL (localhost or cloudflared)</label>
+    <input id="targetUrl" type="text" spellcheck="false" value="http://127.0.0.1:8000/api/readings">
+
+    <label for="apiKey">Optional X-Device-API-Key (leave blank by default)</label>
+    <input id="apiKey" type="password" spellcheck="false" placeholder="Optional">
+
+    <div class="row">
+      <button id="saveBtn" class="primary" type="button">Save Target</button>
+      <button id="pingBtn" type="button">Check /api/health</button>
+      <button id="resetBtn" type="button">Reset Stats</button>
+    </div>
+    <div id="saveMsg" class="zones"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
