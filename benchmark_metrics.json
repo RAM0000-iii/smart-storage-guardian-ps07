@@ -1,0 +1,91 @@
+{
+  "benchmark_version": "2.0.0-rf",
+  "model_type": "RandomForestClassifier",
+  "artifact_path": "backend/artifacts/forest.json",
+  "generated_at": "2026-12-23T11:41:29Z",
+  "fixed_threshold_config": {
+    "temp_threshold_c": 35.0,
+    "humidity_threshold_pct": 75.0
+  },
+  "chronological_test_split_30pct": {
+    "split_metadata": {
+      "total_unique_timestamps": 4032,
+      "train_unique_timestamps": 2678,
+      "purged_gap_timestamps": 144,
+      "test_unique_timestamps": 1210,
+      "train_start_timestamp": "2026-12-02T00:00:00Z",
+      "train_max_timestamp": "2026-12-11T07:05:00Z",
+      "test_min_timestamp": "2026-12-11T19:10:00Z",
+      "test_end_timestamp": "2026-12-15T23:55:00Z"
+    },
+    "valid_test_rows": 3515,
+    "fault_test_rows": 115,
+    "fixed_threshold_baseline": {
+      "precision": 0.9883,
+      "recall": 0.3741,
+      "f1_score": 0.5427,
+      "false_positive_rate": 0.0011
+    },
+    "smart_storage_guardian": {
+      "precision": 0.8556,
+      "recall": 0.9249,
+      "f1_score": 0.8889,
+      "false_positive_rate": 0.0374
+    },
+    "guardian_fault_safety_rate_pct": 100.0
+  },
+  "heldout_scenario_suite": {
+    "seed": 2027,
+    "total_valid_rows": 12100,
+    "total_fault_rows": 428,
+    "fixed_threshold_baseline": {
+      "precision": 0.983,
+      "recall": 0.5066,
+      "f1_score": 0.6686,
+      "false_positive_rate": 0.0011
+    },
+    "smart_storage_guardian": {
+      "precision": 0.9058,
+      "recall": 0.9985,
+      "f1_score": 0.9499,
+      "false_positive_rate": 0.0132
+    },
+    "detection_lead_time": {
+      "humidity_creep": {
+        "focus_zone": "ZONE-LOWER",
+        "onset_hour": 24.0,
+        "guardian_first_alert_hour": 29.75,
+        "fixed_baseline_first_alert_hour": 40.92,
+        "lead_time_hours": 11.17,
+        "lead_time_steps": 134
+      },
+      "hotspot_mid": {
+        "focus_zone": "ZONE-MID",
+        "onset_hour": 24.0,
+        "guardian_first_alert_hour": 27.0,
+        "fixed_baseline_first_alert_hour": 52.08,
+        "lead_time_hours": 25.08,
+        "lead_time_steps": 301
+      }
+    },
+    "false_alarm_rate_normal_plus_gusts": {
+      "benign_total_rows": 3456,
+      "fixed_threshold_fpr": 0.0035,
+      "guardian_fpr": 0.0,
+      "transient_gust_window_rows": 16,
+      "fixed_threshold_gust_false_alarm_rate": 0.75,
+      "guardian_gust_false_alarm_rate": 0.0
+    },
+    "sensor_fault_safety_rate": {
+      "fault_intervals_evaluated": 428,
+      "fixed_threshold_safe_handling_pct": 0.0,
+      "guardian_safe_handling_pct": 100.0
+    }
+  },
+  "fault_engine_ms": {
+    "n": 428,
+    "median": 0.0319,
+    "p95": 0.07261999999999999,
+    "max": 0.2154
+  }
+}
