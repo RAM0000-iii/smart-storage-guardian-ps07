@@ -377,14 +377,7 @@ bind('weather','wx',async()=>{
  clearPlan()
  put('wx',_L('Checking current conditions…','ప్రస్తుత వాతావరణం తనిఖీ చేస్తోంది…'))
  try{
-  let data
-  try{data=await apiJson('/api/weather/medchal',{},6500)}
-  catch{
-   const u='https://api.open-meteo.com/v1/forecast?latitude=17.63&longitude=78.48&current=temperature_2m,relative_humidity_2m&timeformat=unixtime'
-   const r=await fetch(u,{signal:AbortSignal.timeout(7000),referrerPolicy:'no-referrer'})
-   const c=(await r.json()).current
-   data={temp:c.temperature_2m,rh:c.relative_humidity_2m,ts:c.time}
-  }
+  const data=await apiJson('/api/weather/medchal',{},6500)
   if(![data.temp,data.rh,data.ts].every(Number.isFinite)||data.temp<-10||data.temp>55||data.rh<5||data.rh>99||Math.abs(Date.now()/1000-data.ts)>5400)throw Error()
   stamp=data.ts
   by('temp').value=data.temp
@@ -442,7 +435,8 @@ bind('import','receipt',async()=>{
 if(by('sample'))by('sample').onsubmit=async e=>{
  e.preventDefault()
  try{
-  const r=await post('/api/samples',{...Object.fromEntries(new FormData(e.target)),batch_id:'PADDY-2026-01'})
+  const activeBatch=(typeof overviewData!=='undefined'&&overviewData&&overviewData.batch_id)||'PADDY-2026-01'
+  const r=await post('/api/samples',{...Object.fromEntries(new FormData(e.target)),batch_id:activeBatch})
   put('saved',_L('Saved ','సేవ్ చేయబడింది ')+r.sample_id)
   e.target.reset()
   await refresh()
@@ -451,10 +445,15 @@ if(by('sample'))by('sample').onsubmit=async e=>{
  }
 }
 
-bind('trace','log',async()=>save('Guardian-history',await apiJson('/api/trace?code='+encodeURIComponent(by('code').value))))
+bind('trace','log',async()=>save('Guardian-history',await apiJson('/api/trace?limit=250&code='+encodeURIComponent(by('code').value))))
 
 function calculate(){
- const read=id=>{const el=by(id);return el&&el.value!==''&&Number(el.value)>=0?Number(el.value):null}
+ const read=id=>{
+  const el=by(id)
+  if(!el||el.value==='')return null
+  const num=Number(el.value)
+  return Number.isFinite(num)&&num>=0?num:null
+ }
  const kg=read('kg'),rate=read('rate')
  const values=COST_ITEMS.map((_,i)=>read('c'+i))
  const loss=kg==null||rate==null?null:kg*rate
@@ -482,14 +481,16 @@ window.openOps=()=>{
  syncOpsLanguage()
  if(!d.open)d.showModal()
  d.scrollTop=0
+ const isOfflinePreview=(typeof isStandalonePreview==='function'&&isStandalonePreview())||(typeof liveMode!=='undefined'&&liveMode!=='live')
+ if(isOfflinePreview){
+  put('notice',_L(
+   'Standalone 3D visual preview (no live risk engine). Run present.py --offline or start_demo.bat for live analytics, TreeSHAP, and 24h What-If planning.',
+   'స్టాండ్అలోన్ 3D విజువల్ ప్రివ్యూ (లైవ్ రిస్క్ ఇంజిన్ లేదు). లైవ్ విశ్లేషణ, TreeSHAP మరియు 24 గం. ప్రణాళిక కోసం present.py --offline లేదా start_demo.bat నడపండి.'
+  ))
+  return
+ }
  refresh().catch(e=>{
-  const isOfflinePreview=(typeof isStandalonePreview==='function'&&isStandalonePreview())||(typeof liveMode!=='undefined'&&liveMode!=='live')
-  put('notice',isOfflinePreview
-   ?_L(
-     'Standalone 3D visual preview (no live risk engine). Run present.py --offline or start_demo.bat for live analytics, TreeSHAP, and 24h What-If planning.',
-     'స్టాండ్అలోన్ 3D విజువల్ ప్రివ్యూ (లైవ్ రిస్క్ ఇంజిన్ లేదు). లైవ్ విశ్లేషణ, TreeSHAP మరియు 24 గం. ప్రణాళిక కోసం present.py --offline లేదా start_demo.bat నడపండి.'
-    )
-   :String(e&&e.message?e.message:e))
+  put('notice',String(e&&e.message?e.message:e))
  })
  apiJson('/api/validation/paddy')
   .then(v=>{lastValidation=v;renderValidationText()})

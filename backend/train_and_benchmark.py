@@ -336,9 +336,10 @@ def _extract_features_and_labels(
         stress_flags = [bool(enriched[i]["current_stress"]) for i in idx_list]
         n = len(idx_list)
         for pos, row_idx in enumerate(idx_list):
+            # Strictly future 12h horizon (exclude current step `pos` to avoid contemporaneous leakage).
+            start_pos = pos + 1
             end_pos = min(n, pos + horizon_steps + 1)
-            # Sustained elevated risk in the next 12h (>= 3 stressed readings)
-            future_stress_count = sum(1 for k in range(pos, end_pos) if stress_flags[k])
+            future_stress_count = sum(1 for k in range(start_pos, end_pos) if stress_flags[k])
             enriched[row_idx]["y_12h"] = 1 if future_stress_count >= 3 else 0
 
     return enriched
@@ -630,6 +631,7 @@ def train_and_benchmark(*, retrain: bool = False) -> dict[str, Any]:
             "sensor_fault_safety_rate": {
                 "fault_intervals_evaluated": total_fault_rows,
                 "fixed_threshold_safe_handling_pct": 0.0,
+                "fixed_threshold_note": "Static threshold lacks explicit DATA_UNAVAILABLE quarantine state.",
                 "guardian_safe_handling_pct": round(
                     (guardian_fault_safe_rows / max(1, total_fault_rows)) * 100.0, 2
                 ),

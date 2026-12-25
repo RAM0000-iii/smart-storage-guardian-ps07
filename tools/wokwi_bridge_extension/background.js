@@ -5,6 +5,27 @@ const DEFAULT_TARGET_URL = 'http://127.0.0.1:8000/api/readings';
 const MAX_RECENT_KEYS = 256;
 const recentKeys = new Set();
 const recentQueue = [];
+let statsQueue = Promise.resolve();
+
+function isLoopbackHost(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1';
+}
+
+function serializeStatsUpdate(fn) {
+  const next = statsQueue.then(fn, fn);
+  statsQueue = next.catch(() => {});
+  return next;
+}
+
+async function loadRecentKeys() {
+  if (recentKeys.size > 0) return;
+  const data = await chrome.storage.session?.get({ recentFrameKeys: [] }).catch(() => ({ recentFrameKeys: [] }));
+  for (const k of data?.recentFrameKeys || []) trackKey(k);
+}
+
+function persistRecentKeys() {
+  chrome.storage.session?.set({ recentFrameKeys: recentQueue.slice(-MAX_RECENT_KEYS) }).catch(() => {});
+}
 
 function trackKey(key) {
   if (!key || recentKeys.has(key)) return;
@@ -42,11 +63,18 @@ function validateTargetUrl(rawUrl) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Target URL must use http:// or https://');
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Embedded URL credentials are not allowed');
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackHost(parsed.hostname)) {
+    throw new Error('Remote target URL must use https:// (to protect X-Device-API-Key)');
+  }
   return parsed.toString();
 }
 
 function summarizeRows(rows) {
   return rows
+    .filter((r) => r && typeof r === 'object' && typeof r.zone_id === 'string')
     .map((r) => {
       const t = r.temperature_c == null ? 'OFFLINE' : `${Number(r.temperature_c).toFixed(1)}°C`;
       const c = r.grain_probe_temp_c == null ? '' : ` / core ${Number(r.grain_probe_temp_c).toFixed(1)}°C`;
@@ -63,6 +91,8 @@ chrome.runtime.onInstalled.addListener(async () => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || typeof msg !== 'object') return false;
 
+  if (sender.id !== chrome.runtime.id) return false;
+
   if (msg.type === 'SSG_PING_HEALTH') {
     (async () => {
       try {
@@ -71,6 +101,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const healthUrl = `${u.origin}/api/health`;
         const res = await fetch(healthUrl, {
           method: 'GET',
+          redirect: 'error',
           signal: AbortSignal.timeout(5000)
         });
         const data = await res.json().catch(() => ({}));
@@ -93,8 +124,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'SSG_RESET_STATS') {
     recentKeys.clear();
     recentQueue.length = 0;
-    chrome.storage.local
-      .set({
+    persistRecentKeys();
+    chrome.tabs.query({ url: 'https://wokwi.com/projects/*' }, (tabs) => {
+      for (const tab of tabs || []) {
+        if (tab.id != null) chrome.tabs.sendMessage(tab.id, { type: 'SSG_CLEAR_SEEN' }).catch(() => {});
+      }
+    });
+    serializeStatsUpdate(() =>
+      chrome.storage.local.set({
         forwardedCount: 0,
         rejectedCount: 0,
         duplicatesCount: 0,
@@ -103,26 +140,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         lastFrameAt: null,
         lastZonesSummary: ''
       })
-      .then(() => sendResponse({ ok: true }));
+    ).then(() => sendResponse({ ok: true }));
     return true;
   }
 
   if (msg.type !== 'SSG_FORWARD_FRAME') return false;
-  if (sender.id !== chrome.runtime.id) return false;
   if (!sender.url || !sender.url.startsWith('https://wokwi.com/projects/')) return false;
 
   const { rows, frameKey } = msg;
-  if (!Array.isArray(rows) || rows.length !== 3) {
+  if (!Array.isArray(rows) || rows.length !== 3 || rows.some((r) => !r || typeof r !== 'object' || typeof r.zone_id !== 'string')) {
     sendResponse({ ok: false, httpStatus: 422, error: 'Expected 3-zone JSON array' });
     return false;
   }
 
-  if (frameKey && recentKeys.has(frameKey)) {
-    sendResponse({ ok: true, skippedDuplicate: true });
-    return false;
-  }
-
   (async () => {
+    await loadRecentKeys();
+    if (frameKey && recentKeys.has(frameKey)) {
+      sendResponse({ ok: true, skippedDuplicate: true });
+      return;
+    }
+
     const cfg = await getConfig();
     if (!cfg.enabled) {
       sendResponse({ ok: false, httpStatus: 0, error: 'Bridge paused in popup' });
@@ -145,35 +182,40 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
       const res = await fetch(targetUrl, {
         method: 'POST',
+        redirect: 'error',
         headers,
         body: JSON.stringify(rows),
         signal: AbortSignal.timeout(7000)
       });
 
-      const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => null);
       const nowIso = new Date().toISOString();
 
-      if (res.ok) {
+      if (res.ok && body && typeof body.accepted === 'number') {
         trackKey(frameKey);
-        const accepted = Number(body.accepted ?? 3);
+        persistRecentKeys();
+        const accepted = body.accepted;
         const dupes = Number(body.duplicates_skipped ?? 0);
-        const nextForwarded = cfg.forwardedCount + (accepted > 0 ? 1 : 0);
-        const nextDupes = cfg.duplicatesCount + (accepted === 0 && dupes > 0 ? 1 : 0);
-        const levels = Array.isArray(body.results)
-          ? body.results.map((x) => `${x.reading?.zone_id?.replace('ZONE-', '')}:${x.risk?.risk_level}`).join(' · ')
-          : '';
-        const statusText =
-          accepted > 0
-            ? `Accepted ${accepted}/3 zones (${levels || '200 OK'})`
-            : `Duplicate frame skipped (${dupes} duplicates)`;
-
-        await chrome.storage.local.set({
-          forwardedCount: nextForwarded,
-          duplicatesCount: nextDupes,
-          lastHttpStatus: res.status,
-          lastStatusText: statusText,
-          lastFrameAt: nowIso,
-          lastZonesSummary: summarizeRows(rows)
+        let nextForwarded = 0;
+        await serializeStatsUpdate(async () => {
+          const latest = await getConfig();
+          nextForwarded = latest.forwardedCount + (accepted > 0 ? 1 : 0);
+          const nextDupes = latest.duplicatesCount + (accepted === 0 && dupes > 0 ? 1 : 0);
+          const levels = Array.isArray(body.results)
+            ? body.results.map((x) => `${x.reading?.zone_id?.replace('ZONE-', '')}:${x.risk?.risk_level}`).join(' · ')
+            : '';
+          const statusText =
+            accepted > 0
+              ? `Accepted ${accepted}/3 zones (${levels || '200 OK'})`
+              : `Duplicate frame skipped (${dupes} duplicates)`;
+          await chrome.storage.local.set({
+            forwardedCount: nextForwarded,
+            duplicatesCount: nextDupes,
+            lastHttpStatus: res.status,
+            lastStatusText: statusText,
+            lastFrameAt: nowIso,
+            lastZonesSummary: summarizeRows(rows)
+          });
         });
 
         sendResponse({
@@ -182,20 +224,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           forwardedCount: nextForwarded,
           duplicatesOnly: accepted === 0 && dupes > 0
         });
+      } else if (res.ok) {
+        await serializeStatsUpdate(async () => {
+          const latest = await getConfig();
+          await chrome.storage.local.set({
+            rejectedCount: latest.rejectedCount + 1,
+            lastHttpStatus: res.status,
+            lastStatusText: 'Unexpected non-Guardian 200 OK response (check target URL)',
+            lastFrameAt: nowIso
+          });
+        });
+        sendResponse({ ok: false, httpStatus: res.status, error: 'Invalid API response' });
       } else {
         const detail =
-          typeof body.detail === 'string'
+          body && typeof body.detail === 'string'
             ? body.detail
-            : Array.isArray(body.detail)
+            : body && Array.isArray(body.detail)
               ? body.detail.map((d) => d.msg || JSON.stringify(d)).join('; ')
               : `HTTP ${res.status}`;
-        const nextRejected = cfg.rejectedCount + 1;
-        await chrome.storage.local.set({
-          rejectedCount: nextRejected,
-          lastHttpStatus: res.status,
-          lastStatusText: `Rejected (${res.status}): ${detail.slice(0, 140)}`,
-          lastFrameAt: nowIso,
-          lastZonesSummary: summarizeRows(rows)
+        await serializeStatsUpdate(async () => {
+          const latest = await getConfig();
+          await chrome.storage.local.set({
+            rejectedCount: latest.rejectedCount + 1,
+            lastHttpStatus: res.status,
+            lastStatusText: `Rejected (${res.status}): ${detail.slice(0, 140)}`,
+            lastFrameAt: nowIso,
+            lastZonesSummary: summarizeRows(rows)
+          });
         });
         sendResponse({
           ok: false,
@@ -206,12 +261,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     } catch (err) {
       const msgTxt =
         err && err.name === 'TimeoutError'
-          ? 'Request timed out (is FastAPI running on :8000?)'
+          ? 'Request timed out (is FastAPI running on target URL?)'
           : 'Cannot reach backend — run start_demo.bat or present.py';
-      await chrome.storage.local.set({
-        lastHttpStatus: 0,
-        lastStatusText: msgTxt
-      });
+      await serializeStatsUpdate(() =>
+        chrome.storage.local.set({
+          lastHttpStatus: 0,
+          lastStatusText: msgTxt
+        })
+      );
       sendResponse({ ok: false, httpStatus: 0, error: msgTxt });
     }
   })();

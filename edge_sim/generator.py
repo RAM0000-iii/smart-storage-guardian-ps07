@@ -62,10 +62,12 @@ CSV_BENCHMARK_COLUMNS: tuple[str, ...] = (*CONTRACT_FIELDS, "scenario_label")
 
 
 def compute_dew_point_c(temperature_c: float, humidity_pct: float) -> float:
-    """Magnus-Tetens dew-point approximation in Celsius (for condensation margin checks)."""
-    clamped_rh = max(1.0, min(100.0, humidity_pct))
-    alpha = (17.27 * temperature_c) / (237.7 + temperature_c) + math.log(clamped_rh / 100.0)
-    return (237.7 * alpha) / (17.27 - alpha)
+    """Alduchov-Eskridge Magnus-Tetens dew-point approximation in Celsius."""
+    safe_temp = max(-100.0, float(temperature_c))
+    clamped_rh = max(1.0, min(100.0, float(humidity_pct)))
+    alpha = (17.625 * safe_temp) / (243.04 + safe_temp) + math.log(clamped_rh / 100.0)
+    denom = max(1e-6, 17.625 - alpha)
+    return (243.04 * alpha) / denom
 
 
 @dataclass(frozen=True)
@@ -426,7 +428,9 @@ def export_benchmark_csv(
     """Export chronological 14-day benchmark CSV for Member 2 with ground-truth scenario_label."""
     if days <= 0:
         raise ValueError("days must be >= 1.")
-    total_cycles = (days * 24 * 3600) // step_seconds
+    if step_seconds <= 0:
+        raise ValueError("step_seconds must be >= 1.")
+    total_cycles = math.ceil((days * 24 * 3600) / step_seconds)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     gen = SiloTelemetryGenerator(

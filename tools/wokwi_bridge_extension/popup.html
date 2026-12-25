@@ -73,7 +73,9 @@
       color: #e7f6ff;
       padding: 6px 10px;
       border-radius: 7px;
-      font: 600 12px inherit;
+      font: inherit;
+      font-weight: 600;
+      font-size: 12px;
     }
     button.primary { background: #0a7490; border-color: #68eeff88; color: #fff; }
     button:hover { filter: brightness(1.12); }
@@ -105,11 +107,11 @@
   </div>
 
   <div class="card">
-    <label for="targetUrl">Target Ingestion URL (localhost or cloudflared)</label>
+    <label for="targetUrl">Target Ingestion URL (loopback HTTP or remote HTTPS)</label>
     <input id="targetUrl" type="text" spellcheck="false" value="http://127.0.0.1:8000/api/readings">
 
-    <label for="apiKey">Optional X-Device-API-Key (leave blank by default)</label>
-    <input id="apiKey" type="password" spellcheck="false" placeholder="Optional">
+    <label for="apiKey">X-Device-API-Key (required when backend auth is enabled)</label>
+    <input id="apiKey" type="password" spellcheck="false" placeholder="Required in production">
 
     <div class="row">
       <button id="saveBtn" class="primary" type="button">Save Target</button>

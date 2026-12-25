@@ -267,7 +267,11 @@ def test_samples_trace_station_and_plan_end_to_end(client: TestClient) -> None:
                 grain_probe_temp_c=None,
                 gas_proxy_ppm=None,
             )
-        resp = client.post("/api/readings", json=batch_rows)
+        resp = client.post(
+            "/api/readings",
+            json=batch_rows,
+            headers={"X-Device-API-Key": "test-secret-esp32-key"},
+        )
         assert resp.status_code == 200
         last_ingest = resp.json()
 
@@ -305,7 +309,14 @@ def test_samples_trace_station_and_plan_end_to_end(client: TestClient) -> None:
         )
         for j, z in enumerate(("UPPER", "MID", "LOWER"))
     ]
-    assert client.post("/api/readings", json=restore_rows).status_code == 200
+    assert (
+        client.post(
+            "/api/readings",
+            json=restore_rows,
+            headers={"X-Device-API-Key": "test-secret-esp32-key"},
+        ).status_code
+        == 200
+    )
 
     air = client.post("/api/plan", json={"treatment": "air", "outdoor_c": 35.0, "outdoor_rh": 95.0}).json()
     assert air["status"] == "AIR_BLOCKED" and air["selected"] == air["baseline"]

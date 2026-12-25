@@ -105,6 +105,7 @@ for(let x of [-8,-2,5,10]){
  for(let dx of [-1,0,1])beam(x+dx,5.55,-19.55,.07,1.66,.08,steel)
 }
 for(let x of [-7,5]){beam(x,2.18,-19.79,5.2,4.36,.34,edge);for(let j=0;j<25;j++)beam(x,j*.17+.1,-19.55,4.86,.155,.1,0x98a3a8)}
+for(let s of [-1,1]){beam(s*6.37,7.52,0,.22,.26,40,steel)}
 for(let z of [-16,-8,0,8,16]){
  beam(-11.73,4,z,.31,8,.31,steel)
  for(let s of [-1,1]){
@@ -112,7 +113,6 @@ for(let z of [-16,-8,0,8,16]){
  beam(x,3.84,z,.29,7.68,.36,0x969fa3)
  for(let r of [-1,1])beam(x+r*.16,3.84,z,.058,7.68,.51,edge)
  beam(x,.25,z,.54,.48,.62,steel);beam(x,7.48,z,.59,.33,.59,edge)
- beam(x,7.52,0,.22,.26,40,steel)
  shade(x,.032,z,1.9,1.8,.48)
  }
 }

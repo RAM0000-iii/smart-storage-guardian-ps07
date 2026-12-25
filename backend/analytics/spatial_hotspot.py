@@ -67,12 +67,22 @@ class SpatialHotspotDetector:
         self._min_persistence = max(1, int(min_persistence_steps))
         self._delta_thresh = float(delta_threshold_c)
         self._mod_z_thresh = float(mod_z_threshold)
-        self._streak_by_node: dict[int, int] = {}
+        self._streak_by_batch: dict[str, dict[int, int]] = {}
+        self._last_frame_result: dict[str, tuple[str, SpatialHotspotResult]] = {}
 
     def evaluate(
         self,
         zone_readings: Mapping[str, Mapping[str, Any]],
+        *,
+        batch_id: str = "DEFAULT",
+        frame_key: str | None = None,
     ) -> SpatialHotspotResult:
+        if frame_key is not None:
+            cached_frame = self._last_frame_result.get(batch_id)
+            if cached_frame is not None and cached_frame[0] == frame_key:
+                return cached_frame[1]
+
+        streaks = self._streak_by_batch.setdefault(batch_id, {})
         nodes: list[tuple[int, str, str, float]] = []
         zone_eff_temp: dict[str, float] = {}
 
@@ -138,16 +148,16 @@ class SpatialHotspotDetector:
                 # confirm localized divergence via spatial delta + cross-zone gradient + persistence.
                 is_outlier = (delta_s >= self._delta_thresh) and (two_zone_gradient >= two_zone_grad_thresh)
             if is_outlier:
-                self._streak_by_node[node_id] = self._streak_by_node.get(node_id, 0) + 1
+                streaks[node_id] = streaks.get(node_id, 0) + 1
             else:
-                self._streak_by_node[node_id] = 0
+                streaks[node_id] = 0
 
             if best_node is None or delta_s > best_node[4]:
                 best_node = (node_id, zid, key_lbl, val_t, delta_s, mod_z, is_outlier)
 
         assert best_node is not None
         b_id, b_zone, _, _, b_delta, b_modz, b_is_outlier = best_node
-        b_streak = self._streak_by_node.get(b_id, 0)
+        b_streak = streaks.get(b_id, 0)
         confirmed = bool(b_is_outlier and b_streak >= self._min_persistence)
 
         grad_mid_up = (
@@ -161,7 +171,7 @@ class SpatialHotspotDetector:
             else 0.0
         )
 
-        return SpatialHotspotResult(
+        result = SpatialHotspotResult(
             silo_median_temp_c=round(med_t, 2),
             mad_temp_c=round(raw_mad, 3),
             max_delta_spatial_c=round(b_delta, 2),
@@ -176,6 +186,9 @@ class SpatialHotspotDetector:
             hotspot_scene_node_id=b_id if confirmed else None,
             node_deltas_c=node_deltas,
         )
+        if frame_key is not None:
+            self._last_frame_result[batch_id] = (frame_key, result)
+        return result
 
     def to_zone_dict(self, result: SpatialHotspotResult, zone_id: str) -> dict[str, Any]:
         zone_is_hotspot = result.hotspot_confirmed and result.hotspot_zone_id == zone_id

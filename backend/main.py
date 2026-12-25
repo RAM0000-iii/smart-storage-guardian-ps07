@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
+import tempfile
 import threading
 import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -89,6 +92,14 @@ from backend.schemas import (
     parse_utc_timestamp,
     utc_now_iso,
 )
+from backend.security import (
+    build_cors_settings,
+    env_is_truthy,
+    is_websocket_authorized,
+    require_device_api_key,
+    require_operator_auth,
+    safe_filename_segment,
+)
 from backend.seed import (
     PRIMARY_BATCH_ID,
     PRIMARY_QR_PAYLOAD,
@@ -112,31 +123,14 @@ from backend.traceability.exposure_tracker import (
 )
 from backend.ws_manager import ConnectionManager
 
-CORS_ALLOWED_ORIGINS: list[str] = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:8000",
-    "http://127.0.0.1:8000",
-]
-
-# Allow same-origin localhost, private Wi-Fi LAN origins, Cloudflare Quick/Named Tunnels, and Render deployments
-CORS_PRIVATE_LAN_REGEX: str = (
-    r"^https?://("
-    r"localhost|127\.0\.0\.1|"
-    r"192\.168\.\d{1,3}\.\d{1,3}|"
-    r"10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
-    r"172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|"
-    r"[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.trycloudflare\.com|"
-    r"[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.onrender\.com"
-    r")(:\d+)?$"
-)
+logger = logging.getLogger("smart_storage.main")
 
 FRONTEND_DIST_DIR: Path = REPO_ROOT / "frontend" / "dist"
 PRIMARY_BENCHMARK_PATH: Path = BACKEND_DIR / "reports" / "benchmark_metrics.json"
 FALLBACK_BENCHMARK_PATH: Path = REPO_ROOT / "ml_engine" / "reports" / "benchmark_metrics.json"
 MAX_CACHED_READING_EVALS = 4000
+MAX_TRACKED_MQ135_SENSORS = 512
+MAX_WS_INBOUND_CHARS = 1024
 RECENT_ZONE_HISTORY_WINDOW = 64
 
 
@@ -315,10 +309,15 @@ def create_app(
     database_url: str | None = None,
     stale_threshold_seconds: float | None = None,
     device_api_key: str | None = None,
+    admin_api_key: str | None = None,
     allow_sqlite_fallback: bool | None = None,
 ) -> FastAPI:
     """Create a fully wired FastAPI instance (supports isolated temporary DBs for QA testing)."""
     owns_custom_engine = database_url is not None
+    fresh_demo = env_is_truthy(os.getenv("GUARDIAN_FRESH_DEMO"), default=False)
+    isolated_state = owns_custom_engine or fresh_demo
+    ephemeral_dir: Path | None = Path(tempfile.mkdtemp(prefix="ssg_state_")) if isolated_state else None
+
     runtime: DatabaseRuntime = (
         create_db_runtime(database_url, allow_sqlite_fallback=allow_sqlite_fallback)
         if owns_custom_engine
@@ -336,6 +335,10 @@ def create_app(
     configured_device_key = (
         device_api_key if device_api_key is not None else os.getenv("DEVICE_API_KEY", "").strip()
     )
+    configured_admin_key = (
+        admin_api_key if admin_api_key is not None else os.getenv("ADMIN_API_KEY", "").strip()
+    )
+    cors_origins, cors_regex = build_cors_settings()
 
     ws_manager = ConnectionManager()
 
@@ -343,7 +346,7 @@ def create_app(
     state_lock = threading.RLock()
     latest_risk_cache: dict[tuple[str, str], RiskAssessmentPayload] = {}
     risk_by_reading_id: OrderedDict[int, RiskAssessmentPayload] = OrderedDict()
-    last_ingested_wallclock: dict[str, datetime] = {}
+    last_ingested_wallclock: dict[tuple[str, str, str], datetime] = {}
     zone_history_cache: dict[tuple[str, str, bool], list[SensorReadingPayload]] = {}
     latest_zone_payload_cache: dict[tuple[str, str, bool], SensorReadingPayload] = {}
     batch_meta_cache: dict[str, tuple[float, str, str]] = {}  # batch_id -> (mono_ts, grain_type, start_date)
@@ -351,22 +354,16 @@ def create_app(
 
     # Phase 1 & 2 zero-blocking runtime trackers
     calibration_store = SensorCalibrationStore(
-        None if not owns_custom_engine else (BACKEND_DIR / "config" / ".ephemeral_test_cal.json")
+        (ephemeral_dir / "sensor_calibration.json") if ephemeral_dir is not None else None
     )
-    if owns_custom_engine and (BACKEND_DIR / "config" / ".ephemeral_test_cal.json").exists():
-        try:
-            (BACKEND_DIR / "config" / ".ephemeral_test_cal.json").unlink()
-        except Exception:
-            pass
-        calibration_store = SensorCalibrationStore(BACKEND_DIR / "config" / ".ephemeral_test_cal.json")
     reliability_tracker = SensorReliabilityTracker(expected_interval_sec=10.0)
-    mq135_states: dict[str, MQ135StreamState] = {}
+    mq135_states: OrderedDict[str, MQ135StreamState] = OrderedDict()
     batch_exposure_states: dict[str, BatchExposureState] = {}
 
     # Phase 3 stateful & async analytics engines
     spc_state_path = (
-        None
-        if owns_custom_engine
+        (ephemeral_dir / "ewma_cusum_state.json")
+        if ephemeral_dir is not None
         else (BACKEND_DIR / "artifacts" / "ewma_cusum_state.json")
     )
     spc_manager = EWMACusumManager(grain_type="paddy", persist_path=spc_state_path)
@@ -459,6 +456,26 @@ def create_app(
             hw_lease_state["until"] = expiry
             hw_lease_state["saved_until"] = expiry
 
+    def _restore_hw_lease_after_demo() -> None:
+        now_ref = datetime.now(timezone.utc)
+        with state_lock:
+            if hw_lease_state.get("paused_for_demo"):
+                hw_lease_state["paused_for_demo"] = False
+                saved = hw_lease_state.get("saved_until")
+                if isinstance(saved, datetime) and saved > now_ref:
+                    hw_lease_state["until"] = saved
+
+    def _get_cached_mq_state(sensor_id: str) -> MQ135StreamState:
+        st = mq135_states.get(sensor_id)
+        if st is None:
+            st = MQ135StreamState()
+            mq135_states[sensor_id] = st
+            while len(mq135_states) > MAX_TRACKED_MQ135_SENSORS:
+                mq135_states.popitem(last=False)
+        else:
+            mq135_states.move_to_end(sensor_id)
+        return st
+
     def _get_cached_batch_context(
         db: Session, batch_id: str, ref_timestamp_iso: str | None = None
     ) -> dict[str, Any]:
@@ -523,6 +540,7 @@ def create_app(
                 .where(
                     SensorReadingRecord.batch_id == batch_id,
                     SensorReadingRecord.zone_id == zone_id,
+                    SensorReadingRecord.is_quarantined.is_(False),
                     source_clause,
                 )
                 .order_by(*order_clauses)
@@ -633,6 +651,7 @@ def create_app(
 
         staged_records: list[SensorReadingRecord] = []
         staged_evals: list[tuple[SensorReadingPayload, SensorReadingRecord, RiskAssessmentPayload, RiskAlert | None]] = []
+        staged_zone_levels: dict[str, dict[str, str]] = {}
         dirty_exposure_batches: set[str] = set()
 
         for item in fresh_items:
@@ -645,7 +664,9 @@ def create_app(
                 if peer_zone == item.zone_id:
                     continue
                 peer_key = (item.batch_id, peer_zone, is_hw)
-                peer_payload = intra_batch_by_zone.get(peer_key) or latest_zone_payload_cache.get(peer_key)
+                with state_lock:
+                    cached_peer = latest_zone_payload_cache.get(peer_key)
+                peer_payload = intra_batch_by_zone.get(peer_key) or cached_peer
                 if peer_payload is None:
                     peer_hist = _ensure_zone_cache(db, item.batch_id, peer_zone, is_hw)
                     peer_payload = peer_hist[-1] if peer_hist else None
@@ -682,47 +703,52 @@ def create_app(
                     temp_c=item.temperature_c,
                     rh_pct=item.humidity_pct,
                     probe_temp_c=item.grain_probe_temp_c,
-                    gas_ppm=item.gas_proxy_ppm or item.mq135_ppm,
+                    gas_ppm=item.gas_proxy_ppm if item.gas_proxy_ppm is not None else item.mq135_ppm,
                     sensor_status=item.sensor_status,
                     source_mode=item.source_mode,
                     colocated_peer_temp_c=peer_air_temp,
                 )
-                mq_state = mq135_states.setdefault(item.sensor_id, MQ135StreamState())
+                mq_state = _get_cached_mq_state(item.sensor_id)
 
                 exp_snap = _get_batch_exposure_state(item.batch_id).snapshot()
-                risk = evaluate_zone(
-                    current_reading=item,
-                    recent_history=recent_history,
-                    peer_zone_readings=peer_readings,
-                    batch_context=batch_ctx,
-                    peer_risk_levels=_current_zone_levels(item.batch_id),
-                    calibration_store=calibration_store,
-                    mq135_state=mq_state,
-                    reliability_score=rel_rep.reliability_score,
-                    spc_manager=spc_manager,
-                    hotspot_detector=hotspot_detector,
-                    anomaly_scorer=anomaly_scorer,
-                    exposure_hours_high_rh=exp_snap.hours_above_safe_rh,
-                    exposure_degree_hours=exp_snap.degree_hours_above_safe_temp,
-                    predicted_breach_eta_hours=analytics_worker.peek_cached_breach_eta(item.batch_id, item.zone_id),
-                )
-
-                # Enforce quarantine when reliability engine detects EXCESSIVE_NOISE or CROSS_SENSOR_DRIFT
-                if rel_rep.is_quarantined and risk.risk_level != "DATA_UNAVAILABLE":
+                batch_levels = staged_zone_levels.setdefault(item.batch_id, _current_zone_levels(item.batch_id))
+                if rel_rep.is_quarantined:
+                    # Skip SPC/hotspot updates on reliability-quarantined readings so faults never poison trackers.
                     q_code = rel_rep.primary_fault or "SENSOR_FAULT"
                     risk = build_fault_risk(
                         batch_id=item.batch_id,
                         zone_id=item.zone_id,
                         timestamp=item.timestamp,
                         reason=f"Sensor quarantined due to {q_code} (reliability {rel_rep.reliability_score:.1f}/100).",
-                        fixed_threshold_triggered=risk.fixed_threshold_triggered,
+                        fixed_threshold_triggered=bool(
+                            (item.temperature_c is not None and item.temperature_c > 35.0)
+                            or (item.humidity_pct is not None and item.humidity_pct > 75.0)
+                        ),
                         data_status="DATA_UNAVAILABLE",
                         grain_type=batch_ctx["grain_type"],
-                        peer_zone_levels=_current_zone_levels(item.batch_id),
+                        peer_zone_levels=batch_levels,
                         quarantine_reason=q_code,
                         detected_faults=rel_rep.detected_faults,
                         reliability_score=rel_rep.reliability_score,
                     )
+                else:
+                    risk = evaluate_zone(
+                        current_reading=item,
+                        recent_history=recent_history,
+                        peer_zone_readings=peer_readings,
+                        batch_context=batch_ctx,
+                        peer_risk_levels=batch_levels,
+                        calibration_store=calibration_store,
+                        mq135_state=mq_state,
+                        reliability_score=rel_rep.reliability_score,
+                        spc_manager=spc_manager,
+                        hotspot_detector=hotspot_detector,
+                        anomaly_scorer=anomaly_scorer,
+                        exposure_hours_high_rh=exp_snap.hours_above_safe_rh,
+                        exposure_degree_hours=exp_snap.degree_hours_above_safe_temp,
+                        predicted_breach_eta_hours=analytics_worker.peek_cached_breach_eta(item.batch_id, item.zone_id),
+                    )
+                batch_levels[item.zone_id] = risk.risk_level
 
                 # Phase 2: O(1) in-memory cumulative exposure integration (skips quarantined readings automatically)
                 eff_moisture = (
@@ -810,18 +836,6 @@ def create_app(
                     status="OPEN",
                 )
 
-            # Advance rolling in-memory history immediately (quarantined faults are excluded from analytics window!)
-            with state_lock:
-                z_key = (item.batch_id, item.zone_id, is_hw)
-                live_hist = zone_history_cache.setdefault(z_key, list(zone_hist))
-                if not risk.is_quarantined:
-                    live_hist.append(item)
-                    if len(live_hist) > RECENT_ZONE_HISTORY_WINDOW:
-                        del live_hist[:-RECENT_ZONE_HISTORY_WINDOW]
-                latest_zone_payload_cache[z_key] = item
-                latest_risk_cache[(risk.batch_id, risk.zone_id)] = risk
-                last_ingested_wallclock[item.zone_id] = now_wall
-
             staged_evals.append((item, record, risk, alert_row))
 
         # 2. Single batched INSERT flush + COMMIT (eliminates per-row SAVEPOINT round-trips)
@@ -840,7 +854,9 @@ def create_app(
             with state_lock:
                 zone_history_cache.clear()
                 latest_zone_payload_cache.clear()
+                latest_risk_cache.clear()
             surviving_evals: list[tuple[SensorReadingPayload, SensorReadingRecord, RiskAssessmentPayload, RiskAlert | None]] = []
+            surviving_batches: set[str] = set()
             for item, record, risk, alert_row in staged_evals:
                 try:
                     with db.begin_nested():
@@ -853,10 +869,25 @@ def create_app(
                     db.add(alert_row)
                     db.flush()
                 surviving_evals.append((item, record, risk, alert_row))
+                if item.batch_id in dirty_exposure_batches:
+                    surviving_batches.add(item.batch_id)
+            if surviving_batches:
+                _persist_exposure_to_db(db, surviving_batches)
             db.commit()
             staged_evals = surviving_evals
 
         for item, record, risk, alert_row in staged_evals:
+            is_hw_committed = item.source_mode in HARDWARE_SOURCE_MODES
+            with state_lock:
+                z_key = (item.batch_id, item.zone_id, is_hw_committed)
+                if not risk.is_quarantined:
+                    live_hist = zone_history_cache.setdefault(z_key, [])
+                    if not live_hist or (live_hist[-1].sensor_id, live_hist[-1].seq_id) != (item.sensor_id, item.seq_id):
+                        live_hist.append(item)
+                        if len(live_hist) > RECENT_ZONE_HISTORY_WINDOW:
+                            del live_hist[:-RECENT_ZONE_HISTORY_WINDOW]
+                latest_zone_payload_cache[z_key] = item
+                last_ingested_wallclock[(item.warehouse_id, item.batch_id, item.zone_id)] = now_wall
             _cache_reading_risk(record.id, risk)
             hydrated_alert = _hydrate_alert(alert_row) if alert_row is not None else None
             summary = IngestedItemSummary(
@@ -988,9 +1019,11 @@ def create_app(
                     try:
                         arrived_dt = parse_utc_timestamp(row.received_at)
                     except ValueError:
-                        arrived_dt = last_ingested_wallclock.get(zone_id) or reading_dt
+                        with state_lock:
+                            arrived_dt = last_ingested_wallclock.get((warehouse_id, batch_id, zone_id)) or reading_dt
                 else:
-                    arrived_dt = last_ingested_wallclock.get(zone_id) or reading_dt
+                    with state_lock:
+                        arrived_dt = last_ingested_wallclock.get((warehouse_id, batch_id, zone_id)) or reading_dt
                 latest_arrived_dts[zone_id] = arrived_dt
 
         hw_arrived_dts = [
@@ -1057,11 +1090,12 @@ def create_app(
             is_stale = freshness_sec > threshold_sec
             is_offline = reading_payload.sensor_status != "ok"
 
-            cached_risk = risk_by_reading_id.get(row.id)
-            if cached_risk is None:
-                fallback_cached = latest_risk_cache.get((reading_payload.batch_id, zone_id))
-                if fallback_cached is not None and fallback_cached.timestamp == reading_payload.timestamp:
-                    cached_risk = fallback_cached
+            with state_lock:
+                cached_risk = risk_by_reading_id.get(row.id)
+                if cached_risk is None:
+                    fallback_cached = latest_risk_cache.get((reading_payload.batch_id, zone_id))
+                    if fallback_cached is not None and fallback_cached.timestamp == reading_payload.timestamp:
+                        cached_risk = fallback_cached
             if cached_risk is None:
                 peers = [p for z, p in latest_payloads.items() if z != zone_id]
                 zone_hist_for_eval = [
@@ -1141,8 +1175,16 @@ def create_app(
                         "timestamp": r.timestamp,
                         "temperature_c": r.temperature_c,
                         "humidity_pct": r.humidity_pct,
-                        "moisture_pct": r.grain_moisture_measured or r.moisture_mid or r.moisture_lower,
-                        "gas_ppm": r.gas_proxy_ppm or r.mq135_ppm,
+                        "moisture_pct": (
+                            r.grain_moisture_measured
+                            if r.grain_moisture_measured is not None
+                            else (
+                                r.moisture_mid
+                                if summary.reading.zone_id == "ZONE-MID"
+                                else (r.moisture_lower if summary.reading.zone_id == "ZONE-LOWER" else None)
+                            )
+                        ),
+                        "gas_ppm": r.gas_proxy_ppm if r.gas_proxy_ppm is not None else r.mq135_ppm,
                         "is_quarantined": r.sensor_status != "ok",
                     }
                     for r in z_hist[-64:]
@@ -1164,6 +1206,7 @@ def create_app(
         session_factory=session_factory,
         ws_manager=ws_manager,
         ingest_callback=_simulator_ingest_callback,
+        on_finish=_restore_hw_lease_after_demo,
     )
 
     @asynccontextmanager
@@ -1177,7 +1220,7 @@ def create_app(
                 _get_batch_exposure_state(b_row.batch_id, b_row)
             spc_manager.load_from_db(db)
             for s_row in db.execute(select(SensorRegistryRecord)).scalars().all():
-                if s_row.calibration_offset_c:
+                if s_row.calibration_offset_c is not None:
                     calibration_store.set_offset(s_row.sensor_id, s_row.calibration_offset_c, persist=False)
             _get_cached_batch_context(db, PRIMARY_BATCH_ID)
             for _zid in ORDERED_ZONES:
@@ -1188,11 +1231,14 @@ def create_app(
         yield
         try:
             _flush_persistent_analytics_state()
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to flush persistent analytics state on shutdown: %s", exc)
             spc_manager.save_to_disk()
         await simulator_manager.stop()
         if owns_custom_engine:
             db_engine.dispose()
+        if ephemeral_dir is not None and ephemeral_dir.exists():
+            shutil.rmtree(ephemeral_dir, ignore_errors=True)
 
     application = FastAPI(
         title="Smart Storage Guardian API",
@@ -1207,11 +1253,17 @@ def create_app(
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=CORS_ALLOWED_ORIGINS,
-        allow_origin_regex=CORS_PRIVATE_LAN_REGEX,
+        allow_origins=cors_origins,
+        allow_origin_regex=cors_regex,
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=[
+            "Content-Type",
+            "Authorization",
+            "X-Device-API-Key",
+            "X-Admin-API-Key",
+            "X-API-Key",
+        ],
     )
 
     application.state.db_engine = db_engine
@@ -1223,9 +1275,13 @@ def create_app(
     application.state.stale_seconds = configured_stale_sec
     application.state.hardware_lease_seconds = configured_hw_lease_sec
     application.state.device_api_key = configured_device_key
+    application.state.admin_api_key = configured_admin_key
+    application.state.cors_allowed_origins = cors_origins
     application.state.last_ingested_wallclock = last_ingested_wallclock
     application.state.hw_lease_state = hw_lease_state
     application.state.spc_manager = spc_manager
+    application.state.calibration_store = calibration_store
+    application.state.ephemeral_state_dir = ephemeral_dir
     application.state.flush_persistent_state = _flush_persistent_analytics_state
 
     def _get_app_db():
@@ -1257,7 +1313,11 @@ def create_app(
             _ingest_in_worker_session, items
         )
 
-        if has_hw and not (hw_lease_state.get("paused_for_demo") and simulator_manager.get_status().running):
+        with state_lock:
+            paused_demo_active = bool(
+                hw_lease_state.get("paused_for_demo") and simulator_manager.get_status().running
+            )
+        if has_hw and not paused_demo_active:
             await simulator_manager.pause_for_hardware()
 
         if is_single and duplicates_skipped == 1 and not events:
@@ -1283,6 +1343,32 @@ def create_app(
                     "duplicates_skipped": 0,
                     "alerts_created": 0,
                     "suppressed_by_hardware_lease": True,
+                    "suppressed_by_demo_override": False,
+                },
+            )
+
+        if not events and has_hw and paused_demo_active:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "accepted": 0,
+                    "duplicates_skipped": duplicates_skipped,
+                    "alerts_created": 0,
+                    "suppressed_by_hardware_lease": False,
+                    "suppressed_by_demo_override": True,
+                    **({} if is_single else {"results": []}),
+                },
+            )
+
+        if is_single and not events:
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "accepted": 0,
+                    "duplicates_skipped": duplicates_skipped,
+                    "alerts_created": 0,
+                    "suppressed_by_hardware_lease": suppressed_virtual,
+                    "suppressed_by_demo_override": False,
                 },
             )
 
@@ -1301,8 +1387,16 @@ def create_app(
                         "timestamp": r.timestamp,
                         "temperature_c": r.temperature_c,
                         "humidity_pct": r.humidity_pct,
-                        "moisture_pct": r.grain_moisture_measured or r.moisture_mid or r.moisture_lower,
-                        "gas_ppm": r.gas_proxy_ppm or r.mq135_ppm,
+                        "moisture_pct": (
+                            r.grain_moisture_measured
+                            if r.grain_moisture_measured is not None
+                            else (
+                                r.moisture_mid
+                                if summary.reading.zone_id == "ZONE-MID"
+                                else (r.moisture_lower if summary.reading.zone_id == "ZONE-LOWER" else None)
+                            )
+                        ),
+                        "gas_ppm": r.gas_proxy_ppm if r.gas_proxy_ppm is not None else r.mq135_ppm,
                         "is_quarantined": r.sensor_status != "ok",
                     }
                     for r in z_hist[-64:]
@@ -1331,6 +1425,8 @@ def create_app(
             accepted=len(events),
             duplicates_skipped=duplicates_skipped,
             alerts_created=alerts_created,
+            suppressed_by_hardware_lease=bool(suppressed_virtual and not events),
+            suppressed_by_demo_override=bool(has_hw and paused_demo_active and not events),
             results=[summary for summary, _ in events],
         ).model_dump(mode="json")
         return JSONResponse(status_code=200, content=batch_body)
@@ -1374,27 +1470,40 @@ def create_app(
 
     @application.post("/api/readings")
     async def post_readings(
-        payload: SensorReadingPayload | list[SensorReadingPayload],
-    ) -> JSONResponse:
-        return await _handle_readings_ingest(payload)
-
-    @application.post("/api/device/readings")
-    async def post_device_readings(
+        request: Request,
         payload: SensorReadingPayload | list[SensorReadingPayload],
         x_device_api_key: str | None = Header(default=None, alias="X-Device-API-Key"),
         x_api_key: str | None = Header(default=None, alias="X-API-Key"),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> JSONResponse:
-        expected_key = str(application.state.device_api_key or "").strip()
-        if expected_key:
-            provided = x_device_api_key or x_api_key
-            if not provided and authorization and authorization.lower().startswith("bearer "):
-                provided = authorization[7:].strip()
-            if provided != expected_key:
-                raise HTTPException(
-                    status_code=401,
-                    detail="Invalid or missing DEVICE_API_KEY header (X-Device-API-Key).",
-                )
+        items = [payload] if isinstance(payload, SensorReadingPayload) else payload
+        all_virtual = bool(items) and all(i.source_mode == "virtual_silo" for i in items)
+        require_device_api_key(
+            request,
+            application,
+            x_device_api_key=x_device_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+            allow_local_virtual_demo=True,
+            all_virtual_silo=all_virtual,
+        )
+        return await _handle_readings_ingest(payload)
+
+    @application.post("/api/device/readings")
+    async def post_device_readings(
+        request: Request,
+        payload: SensorReadingPayload | list[SensorReadingPayload],
+        x_device_api_key: str | None = Header(default=None, alias="X-Device-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> JSONResponse:
+        require_device_api_key(
+            request,
+            application,
+            x_device_api_key=x_device_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
         return await _handle_readings_ingest(payload)
 
     @application.get("/api/dashboard/overview", response_model=DashboardOverviewResponse)
@@ -1435,12 +1544,20 @@ def create_app(
 
         open_alerts_count = int(
             db.execute(
-                select(func.count(RiskAlert.alert_id)).where(RiskAlert.status == "OPEN")
+                select(func.count(RiskAlert.alert_id)).where(
+                    RiskAlert.batch_id == PRIMARY_BATCH_ID,
+                    RiskAlert.status == "OPEN",
+                )
             ).scalar_one()
             or 0
         )
         total_readings = int(
-            db.execute(select(func.count(SensorReadingRecord.id))).scalar_one() or 0
+            db.execute(
+                select(func.count(SensorReadingRecord.id)).where(
+                    SensorReadingRecord.batch_id == PRIMARY_BATCH_ID
+                )
+            ).scalar_one()
+            or 0
         )
         simulated_regions = build_simulated_telangana_regions(db)
         start_str = (
@@ -1567,7 +1684,16 @@ def create_app(
         limit: int = Query(default=200, ge=1, le=2000),
         db: Session = Depends(_get_app_db),
     ) -> BatchHistoryResponse:
-        batch_ctx = _compute_batch_context(db, batch_id)
+        lookup_id = batch_id.strip()
+        batch_row = db.get(GrainBatch, lookup_id)
+        if batch_row is None:
+            batch_row = db.execute(
+                select(GrainBatch).where(GrainBatch.qr_code_payload == lookup_id)
+            ).scalar_one_or_none()
+        if batch_row is None:
+            raise HTTPException(status_code=404, detail=f"Grain batch '{batch_id}' not found.")
+        resolved_batch_id = batch_row.batch_id
+        batch_ctx = _compute_batch_context(db, resolved_batch_id)
         grain_type: GrainType = batch_ctx["grain_type"]
         storage_days = int(round(float(batch_ctx["storage_days"])))
 
@@ -1580,7 +1706,7 @@ def create_app(
                     db.execute(
                         select(SensorReadingRecord)
                         .where(
-                            SensorReadingRecord.batch_id == batch_id,
+                            SensorReadingRecord.batch_id == resolved_batch_id,
                             SensorReadingRecord.zone_id == zone_id,
                             SensorReadingRecord.source_mode.in_(HARDWARE_SOURCE_MODES),
                         )
@@ -1595,7 +1721,7 @@ def create_app(
                     db.execute(
                         select(SensorReadingRecord)
                         .where(
-                            SensorReadingRecord.batch_id == batch_id,
+                            SensorReadingRecord.batch_id == resolved_batch_id,
                             SensorReadingRecord.zone_id == zone_id,
                         )
                         .order_by(SensorReadingRecord.timestamp.desc(), SensorReadingRecord.id.desc())
@@ -1616,7 +1742,7 @@ def create_app(
 
         if not collected_rows:
             return BatchHistoryResponse(
-                batch_id=batch_id,
+                batch_id=resolved_batch_id,
                 grain_type=grain_type,
                 storage_days=storage_days,
                 limit_per_zone=limit,
@@ -1627,8 +1753,10 @@ def create_app(
             )
 
         payload_list = [_record_to_payload(r) for r in collected_rows]
-        if all(r.id in risk_by_reading_id for r in collected_rows):
-            risks = [risk_by_reading_id[r.id] for r in collected_rows]
+        with state_lock:
+            cached_map = {r.id: risk_by_reading_id.get(r.id) for r in collected_rows}
+        if all(cached_map[r.id] is not None for r in collected_rows):
+            risks = [cached_map[r.id] for r in collected_rows if cached_map[r.id] is not None]
         else:
             risks = evaluate_history_stream(payload_list, batch_context=batch_ctx)
             for row, evaluated in zip(collected_rows, risks, strict=True):
@@ -1645,7 +1773,11 @@ def create_app(
                 temperature_c=payload_item.temperature_c,
                 humidity_pct=payload_item.humidity_pct,
                 grain_probe_temp_c=payload_item.grain_probe_temp_c,
-                gas_proxy_ppm=payload_item.gas_proxy_ppm,
+                gas_proxy_ppm=(
+                    payload_item.gas_proxy_ppm
+                    if payload_item.gas_proxy_ppm is not None
+                    else payload_item.mq135_ppm
+                ),
                 dew_point_c=risk.dew_point_c,
                 condensation_margin_c=risk.condensation_margin_c,
                 estimated_emc_pct=risk.estimated_emc_pct,
@@ -1666,7 +1798,7 @@ def create_app(
             by_zone.setdefault(payload_item.zone_id, []).append(pt)
 
         return BatchHistoryResponse(
-            batch_id=batch_id,
+            batch_id=resolved_batch_id,
             grain_type=grain_type,
             storage_days=storage_days,
             limit_per_zone=limit,
@@ -1700,8 +1832,20 @@ def create_app(
 
     @application.post("/api/inspections", response_model=InspectionResponse, status_code=201)
     async def create_inspection(
+        request: Request,
         payload: InspectionCreate,
+        x_admin_api_key: str | None = Header(default=None, alias="X-Admin-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> InspectionResponse:
+        require_operator_auth(
+            request,
+            application,
+            demo_route=False,
+            x_admin_api_key=x_admin_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
         def _create_inspection_sync() -> InspectionResponse:
             with session_factory() as db:
                 if db.get(GrainBatch, payload.batch_id) is None:
@@ -1802,6 +1946,7 @@ def create_app(
     @application.get("/api/inspections", response_model=list[InspectionResponse])
     def list_inspections(
         limit: int = Query(default=50, ge=1, le=500),
+        include_photos: bool = Query(default=True),
         db: Session = Depends(_get_app_db),
     ) -> list[InspectionResponse]:
         rows = (
@@ -1811,43 +1956,67 @@ def create_app(
             .scalars()
             .all()
         )
-        results: list[InspectionResponse] = []
-        for row in rows:
-            linked_alert = db.get(RiskAlert, row.alert_id) if row.alert_id is not None else None
-            results.append(
-                InspectionResponse(
-                    inspection_id=row.inspection_id,
-                    alert_id=row.alert_id,
-                    linked_alert_status=linked_alert.status if linked_alert else None,  # type: ignore[arg-type]
-                    batch_id=row.batch_id,
-                    zone_id=row.zone_id,
-                    inspector_name=row.inspector_name,
-                    finding=row.finding,
-                    action_taken=row.action_taken,
-                    photo_data_url=row.photo_data_url,
-                    created_at=row.created_at,
-                )
+        alert_ids = {row.alert_id for row in rows if row.alert_id is not None}
+        alert_status_map: dict[int, str] = {}
+        if alert_ids:
+            for aid, status_val in db.execute(
+                select(RiskAlert.alert_id, RiskAlert.status).where(RiskAlert.alert_id.in_(alert_ids))
+            ).all():
+                alert_status_map[int(aid)] = str(status_val)
+        return [
+            InspectionResponse(
+                inspection_id=row.inspection_id,
+                alert_id=row.alert_id,
+                linked_alert_status=(
+                    alert_status_map.get(row.alert_id) if row.alert_id is not None else None  # type: ignore[arg-type]
+                ),
+                batch_id=row.batch_id,
+                zone_id=row.zone_id,
+                inspector_name=row.inspector_name,
+                finding=row.finding,
+                action_taken=row.action_taken,
+                photo_data_url=row.photo_data_url if include_photos else None,
+                created_at=row.created_at,
             )
-        return results
+            for row in rows
+        ]
 
     @application.post("/api/simulate/scenario", response_model=ScenarioStatusResponse)
     async def trigger_simulation_scenario(
+        request: Request,
         payload: ScenarioTriggerRequest,
+        x_admin_api_key: str | None = Header(default=None, alias="X-Admin-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> ScenarioStatusResponse:
+        require_operator_auth(
+            request,
+            application,
+            demo_route=True,
+            x_admin_api_key=x_admin_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
         if payload.scenario == "resume_hardware":
-            hw_lease_state["paused_for_demo"] = False
-            _refresh_hw_lease()
+            with state_lock:
+                hw_lease_state["paused_for_demo"] = False
+                saved = hw_lease_state.get("saved_until")
+                had_hw = isinstance(saved, datetime)
+                if had_hw and saved > datetime.now(timezone.utc):
+                    hw_lease_state["until"] = saved
+                else:
+                    hw_lease_state["until"] = None
             return await simulator_manager.stop(
-                message="Live ESP32 hardware stream resumed — hardware priority lease active."
+                message=(
+                    "Live ESP32 hardware stream resumed — hardware priority lease restored."
+                    if had_hw and saved > datetime.now(timezone.utc)
+                    else "Simulation stopped; no active hardware lease to restore."
+                )
             )
 
         if payload.scenario == "stop":
             st = await simulator_manager.stop()
-            if hw_lease_state.get("paused_for_demo"):
-                hw_lease_state["paused_for_demo"] = False
-                saved = hw_lease_state.get("saved_until")
-                if isinstance(saved, datetime) and saved > datetime.now(timezone.utc):
-                    hw_lease_state["until"] = saved
+            _restore_hw_lease_after_demo()
             return st
 
         allow_override = bool(payload.force or payload.override_hardware_lease)
@@ -1869,19 +2038,18 @@ def create_app(
             )
 
         overriding = False
-        if allow_override and (
-            _is_hw_lease_active()
-            or hw_lease_state.get("paused_for_demo")
-            or (
-                isinstance(hw_lease_state.get("until"), datetime)
-                and hw_lease_state["until"] > datetime.now(timezone.utc)
-            )
-        ):
-            hw_lease_state["saved_until"] = hw_lease_state.get("until") or (
-                datetime.now(timezone.utc) + timedelta(seconds=configured_hw_lease_sec)
-            )
-            hw_lease_state["paused_for_demo"] = True
-            overriding = True
+        now_override = datetime.now(timezone.utc)
+        with state_lock:
+            until_val = hw_lease_state.get("until")
+            if allow_override and (
+                (not hw_lease_state.get("paused_for_demo") and isinstance(until_val, datetime) and until_val > now_override)
+                or hw_lease_state.get("paused_for_demo")
+            ):
+                hw_lease_state["saved_until"] = until_val if isinstance(until_val, datetime) else (
+                    now_override + timedelta(seconds=configured_hw_lease_sec)
+                )
+                hw_lease_state["paused_for_demo"] = True
+                overriding = True
 
         return await simulator_manager.start_scenario(
             scenario=payload.scenario,
@@ -1904,17 +2072,25 @@ def create_app(
 
     @application.post("/api/sensors/calibration")
     def update_sensor_calibration(
+        request: Request,
         payload: SensorCalibrationUpdateRequest,
         db: Session = Depends(_get_app_db),
+        x_admin_api_key: str | None = Header(default=None, alias="X-Admin-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
-        with state_lock:
-            applied = calibration_store.set_offset(
-                payload.sensor_id.strip(),
-                payload.calibration_offset_c,
-                persist=not owns_custom_engine,
-            )
+        require_operator_auth(
+            request,
+            application,
+            demo_route=False,
+            x_admin_api_key=x_admin_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
+        sensor_id_clean = payload.sensor_id.strip()
+        applied = round(max(-15.0, min(15.0, float(payload.calibration_offset_c))), 4)
         now_iso = utc_now_iso()
-        s_row = db.get(SensorRegistryRecord, payload.sensor_id.strip())
+        s_row = db.get(SensorRegistryRecord, sensor_id_clean)
         zone_id_val: str | None = s_row.zone_id if s_row else None
         if s_row is not None:
             s_row.calibration_offset_c = applied
@@ -1923,23 +2099,29 @@ def create_app(
             db,
             batch_id=payload.batch_id,
             zone_id=zone_id_val,
-            sensor_id=payload.sensor_id.strip(),
+            sensor_id=sensor_id_clean,
             event_type="CALIBRATION",
             actor=payload.actor.strip(),
             summary_en=(
-                f"Calibration offset for sensor {payload.sensor_id.strip()} updated to "
+                f"Calibration offset for sensor {sensor_id_clean} updated to "
                 f"{applied:+.2f}°C by {payload.actor.strip()}."
             ),
             summary_te=(
-                f"సెన్సార్ {payload.sensor_id.strip()} కాలిబ్రేషన్ ఆఫ్‌సెట్ {applied:+.2f}°C కు "
+                f"సెన్సార్ {sensor_id_clean} కాలిబ్రేషన్ ఆఫ్‌సెట్ {applied:+.2f}°C కు "
                 f"{payload.actor.strip()} ద్వారా సవరించబడింది."
             ),
-            payload={"sensor_id": payload.sensor_id.strip(), "calibration_offset_c": applied},
+            payload={"sensor_id": sensor_id_clean, "calibration_offset_c": applied},
             created_at=now_iso,
         )
         db.commit()
+        with state_lock:
+            applied = calibration_store.set_offset(
+                sensor_id_clean,
+                applied,
+                persist=not isolated_state,
+            )
         return {
-            "sensor_id": payload.sensor_id.strip(),
+            "sensor_id": sensor_id_clean,
             "calibration_offset_c": applied,
             "updated_at": now_iso,
         }
@@ -1981,7 +2163,7 @@ def create_app(
     @application.get("/api/batches/{batch_id}/traceability")
     def get_batch_traceability(
         batch_id: str,
-        format: str = Query(default="json"),
+        format: Literal["json", "csv"] = Query(default="json"),
         limit: int = Query(default=200, ge=1, le=1000),
         db: Session = Depends(_get_app_db),
     ) -> Response:
@@ -2000,13 +2182,14 @@ def create_app(
         exp_payload = _build_exposure_payload(batch.batch_id, batch)
         events = query_batch_timeline(db, batch.batch_id, limit=limit)
 
-        if format.strip().lower() == "csv":
+        if format == "csv":
             csv_text = format_timeline_as_csv(events)
+            safe_name = safe_filename_segment(batch.batch_id)
             return Response(
                 content=csv_text,
                 media_type="text/csv; charset=utf-8",
                 headers={
-                    "Content-Disposition": f'attachment; filename="{batch.batch_id}_traceability.csv"'
+                    "Content-Disposition": f'attachment; filename="{safe_name}_traceability.csv"'
                 },
             )
 
@@ -2055,9 +2238,16 @@ def create_app(
                         "timestamp": r.timestamp,
                         "temperature_c": r.calibrated_temp_c if r.calibrated_temp_c is not None else r.temperature_c,
                         "humidity_pct": r.humidity_pct,
-                        "moisture_pct": r.grain_moisture_measured
-                        or (r.moisture_mid if zone_id == "ZONE-MID" else r.moisture_lower),
-                        "gas_ppm": r.gas_proxy_ppm or r.mq135_ppm,
+                        "moisture_pct": (
+                            r.grain_moisture_measured
+                            if r.grain_moisture_measured is not None
+                            else (
+                                r.moisture_mid
+                                if zone_id == "ZONE-MID"
+                                else (r.moisture_lower if zone_id == "ZONE-LOWER" else None)
+                            )
+                        ),
+                        "gas_ppm": r.gas_proxy_ppm if r.gas_proxy_ppm is not None else r.mq135_ppm,
                         "is_quarantined": bool(r.is_quarantined or r.sensor_status != "ok"),
                     }
                     for r in reversed(rows)
@@ -2084,18 +2274,20 @@ def create_app(
         db: Session = Depends(_get_app_db),
     ) -> dict[str, Any]:
         now_utc = datetime.now(timezone.utc)
+        batch_row = db.get(GrainBatch, batch_id)
+        zone_row = db.get(StorageZone, batch_row.zone_id) if batch_row is not None else None
+        resolved_wh_id = zone_row.warehouse_id if zone_row is not None else PRIMARY_WAREHOUSE_ID
         b_ctx = _compute_batch_context(db, batch_id)
         g_type: GrainType = b_ctx["grain_type"]
         zone_cards, _ = _build_zone_cards(
             db,
-            warehouse_id=PRIMARY_WAREHOUSE_ID,
+            warehouse_id=resolved_wh_id,
             batch_id=batch_id,
             grain_type=g_type,
             batch_ctx=b_ctx,
             threshold_sec=application.state.stale_seconds,
             now_utc=now_utc,
         )
-        batch_row = db.get(GrainBatch, batch_id)
         exp_snap = _get_batch_exposure_state(batch_id, batch_row).snapshot()
 
         entries: list[dict[str, Any]] = []
@@ -2103,19 +2295,28 @@ def create_app(
             rk = card.risk
             sp = rk.spatial_hotspot or {}
             spc = rk.ewma_cusum or {}
+            delta_sp = sp.get("delta_spatial_c")
+            if delta_sp is None:
+                delta_sp = rk.cross_zone_delta_t_c
+            eta_val = (
+                rk.predicted_breach_eta_hours
+                if rk.predicted_breach_eta_hours is not None
+                else analytics_worker.peek_cached_breach_eta(batch_id, card.zone_id)
+            )
             entries.append(
                 {
                     "batch_id": batch_id,
                     "zone_id": card.zone_id,
-                    "risk_score": rk.risk_score or rk.physics_score or 0.0,
-                    "spoilage_risk_score": rk.spoilage_risk_score or rk.risk_score or 0.0,
-                    "pest_risk_score": rk.pest_risk_score or 0.0,
+                    "risk_score": rk.risk_score if rk.risk_score is not None else (rk.physics_score or 0.0),
+                    "spoilage_risk_score": (
+                        rk.spoilage_risk_score if rk.spoilage_risk_score is not None else (rk.risk_score or 0.0)
+                    ),
+                    "pest_risk_score": rk.pest_risk_score if rk.pest_risk_score is not None else 0.0,
                     "hotspot_confirmed": bool(sp.get("hotspot_confirmed")),
-                    "delta_spatial_c": float(sp.get("delta_spatial_c") or rk.cross_zone_delta_t_c or 0.0),
+                    "delta_spatial_c": float(delta_sp) if delta_sp is not None else 0.0,
                     "condensation_tier": rk.condensation_risk_tier or "NONE",
                     "ewma_cusum_breach": bool(spc.get("any_upward_breach")),
-                    "breach_eta_hours": rk.predicted_breach_eta_hours
-                    or analytics_worker.peek_cached_breach_eta(batch_id, card.zone_id),
+                    "breach_eta_hours": eta_val,
                     "exposure_degree_hours": exp_snap.degree_hours_above_safe_temp,
                     "exposure_rh_hours": exp_snap.hours_above_safe_rh,
                     "reliability_score": rk.reliability_score if rk.reliability_score is not None else 100.0,
@@ -2136,13 +2337,38 @@ def create_app(
 
     @application.post("/api/inspections/mark-inspected", response_model=InspectionResponse, status_code=201)
     async def mark_zone_inspected(
+        request: Request,
         payload: MarkInspectedRequest,
+        x_admin_api_key: str | None = Header(default=None, alias="X-Admin-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> InspectionResponse:
+        require_operator_auth(
+            request,
+            application,
+            demo_route=False,
+            x_admin_api_key=x_admin_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
+
         def _mark_inspected_sync() -> InspectionResponse:
             with session_factory() as db:
+                if db.get(GrainBatch, payload.batch_id) is None:
+                    raise HTTPException(status_code=404, detail=f"Unknown grain batch '{payload.batch_id}'.")
                 target_alert = None
                 if payload.alert_id is not None:
                     target_alert = db.get(RiskAlert, payload.alert_id)
+                    if target_alert is None:
+                        raise HTTPException(
+                            status_code=404,
+                            detail=f"Linked alert_id={payload.alert_id} does not exist.",
+                        )
+                    if (target_alert.batch_id, target_alert.zone_id) != (payload.batch_id, payload.zone_id):
+                        raise HTTPException(
+                            status_code=409,
+                            detail="Alert batch and zone must match the mark-inspected request.",
+                        )
                 if target_alert is None:
                     target_alert = (
                         db.execute(
@@ -2238,7 +2464,11 @@ def create_app(
         )
         for report_path in candidates:
             if report_path.exists():
-                raw_metrics = json.loads(report_path.read_text(encoding="utf-8"))
+                try:
+                    raw_metrics = json.loads(report_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    logger.warning("Failed to read benchmark report %s: %s", report_path, exc)
+                    continue
                 rel_label = (
                     "backend/reports/benchmark_metrics.json"
                     if report_path == PRIMARY_BENCHMARK_PATH
@@ -2263,7 +2493,12 @@ def create_app(
 
     @application.websocket("/ws/live")
     async def websocket_live(websocket: WebSocket) -> None:
-        await ws_manager.connect(websocket)
+        allowed, reason = is_websocket_authorized(websocket, application)
+        if not allowed:
+            await websocket.close(code=1008, reason=reason[:120])
+            return
+        if not await ws_manager.connect(websocket):
+            return
         await ws_manager.send_personal_event(
             websocket,
             "connected",
@@ -2282,6 +2517,9 @@ def create_app(
         try:
             while True:
                 incoming = await websocket.receive_text()
+                if len(incoming) > MAX_WS_INBOUND_CHARS:
+                    await websocket.close(code=1009, reason="Inbound message too large")
+                    break
                 if incoming.strip().lower() == "ping":
                     await ws_manager.send_personal_event(
                         websocket,
@@ -2290,7 +2528,8 @@ def create_app(
                     )
         except WebSocketDisconnect:
             ws_manager.disconnect(websocket)
-        except Exception:
+        except Exception as exc:
+            logger.debug("WebSocket session ended with %s", type(exc).__name__)
             ws_manager.disconnect(websocket)
 
     from backend.station import install as install_station

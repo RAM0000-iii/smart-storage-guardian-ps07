@@ -566,9 +566,15 @@ def test_alarm_race_hardware_lease_override_and_resume(tmp_path: Path) -> None:
         assert by_zone["ZONE-UPPER"]["latest_reading"]["temperature_c"] == 29.2
 
 
-def test_single_origin_static_dashboard_and_cloud_tunnel_cors(tmp_path: Path) -> None:
+def test_single_origin_static_dashboard_and_cloud_tunnel_cors(
+    tmp_path: Path, monkeypatch
+) -> None:
     """FastAPI must serve frontend/dist at '/' without shadowing /api/* or /ws/live,
-    and CORS must allow same-origin, *.trycloudflare.com, and *.onrender.com."""
+    and CORS must allow only explicitly configured tunnel/Render origins (never wildcard)."""
+    monkeypatch.setenv(
+        "CORS_ALLOWED_ORIGINS",
+        "https://smart-guardian-demo.trycloudflare.com,https://smart-storage-guardian.onrender.com",
+    )
     db_file = tmp_path / "single_origin.db"
     app = create_app(database_url=f"sqlite:///{db_file.as_posix()}", stale_threshold_seconds=120.0)
     with TestClient(app) as client:
@@ -595,7 +601,7 @@ def test_single_origin_static_dashboard_and_cloud_tunnel_cors(tmp_path: Path) ->
             hello = ws.receive_json()
             assert hello["event"] == "connected"
 
-        # 3. CORS allows same-origin (:8000), Cloudflare Tunnel, and Render origins, while rejecting arbitrary external domains
+        # 3. CORS allows same-origin (:8000) and explicitly configured tunnel/Render origins
         allowed_share_origins = [
             "http://127.0.0.1:8000",
             "http://localhost:8000",
@@ -612,11 +618,17 @@ def test_single_origin_static_dashboard_and_cloud_tunnel_cors(tmp_path: Path) ->
                 f"Expected CORS allow for {origin}, got {preflight.headers}"
             )
 
-        blocked = client.options(
-            "/api/health",
-            headers={
-                "Origin": "https://evil-attacker.example.org",
-                "Access-Control-Request-Method": "GET",
-            },
-        )
-        assert blocked.headers.get("access-control-allow-origin") is None
+        # Unlisted third-party tunnel/Render/external domains MUST be blocked
+        for untrusted in (
+            "https://evil-attacker.example.org",
+            "https://evil-phishing.trycloudflare.com",
+            "https://evil-app.onrender.com",
+        ):
+            blocked = client.options(
+                "/api/health",
+                headers={
+                    "Origin": untrusted,
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert blocked.headers.get("access-control-allow-origin") is None

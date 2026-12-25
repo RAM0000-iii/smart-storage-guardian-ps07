@@ -133,7 +133,7 @@ def evaluate_pest_and_spoilage_indicators(
     flags: list[str] = []
 
     # 1. Pest / Insect metabolic rule score (dry-to-moderate grain self-heating + respiration gas surge)
-    gas_surge = max(0.0, (gas_ppm - 540.0) / 11.5)  # 0..65
+    gas_surge = min(65.0, max(0.0, (gas_ppm - 540.0) / 11.5))  # capped 0..65
     local_heat = max(0.0, delta_spatial_c * 6.5, probe_delta * 6.0)
     insect_temp_band = 12.0 if (27.0 <= eff_probe <= 41.0 and gas_ppm >= 700.0) else 0.0
     non_ambient_bonus = 14.0 if (not ambient_warming and (hotspot_confirmed or delta_spatial_c >= 2.8) and gas_ppm >= 720.0) else 0.0
@@ -163,7 +163,7 @@ def evaluate_pest_and_spoilage_indicators(
     if anom >= 60.0:
         flags.append("MULTIVARIATE_ISOLATION_ANOMALY")
 
-    safe_storage_idx = round(max(0.0, min(100.0, 100.0 - max(pest_score * 0.75, spoilage_score * 0.90))), 1)
+    safe_storage_idx = round(max(0.0, min(100.0, 100.0 - max(pest_score * 0.90, spoilage_score))), 1)
     if safe_storage_idx < 45.0:
         flags.append("SAFE_STORAGE_INDEX_BREACH")
 

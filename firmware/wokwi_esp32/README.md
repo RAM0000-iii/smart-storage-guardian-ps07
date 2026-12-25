@@ -1,6 +1,6 @@
 # Smart Storage Guardian — Wokwi ESP32 3-Zone Firmware (`firmware/wokwi_esp32`)
 
-Zero-cost, browser-simulatable ESP32 edge node emitting canonical JSONL telemetry matching `edge_sim/schema.py` (`SensorReading`) 1:1.
+Zero-cost, browser-simulatable ESP32 edge node emitting the 13 canonical JSONL telemetry keys defined in `edge_sim/schema.py` (`SensorReading`) plus optional hardware/diagnostic extension fields (`grain_probe_temp_c`, `mq135_*`, `moisture_*`, `sensor_health`) accepted by `backend/schemas.py`.
 
 ---
 
@@ -11,7 +11,7 @@ Zero-cost, browser-simulatable ESP32 edge node emitting canonical JSONL telemetr
 3. **Paste Circuit Diagram:** Switch to the `diagram.json` tab and replace everything with [`diagram.json`](./diagram.json).
 4. **Add Required Libraries:** Open the `Library Manager` tab (or create `libraries.txt`) and paste the exact two lines from [`libraries.txt`](./libraries.txt):
    - `DHT sensor library for ESPx`
-   - `ArduinoJson`
+   - `ArduinoJson` (requires **v7+** for `JsonDocument doc;` syntax)
 5. **Click the Green Play Button:** Watch the Serial Monitor (115200 baud) stream canonical 3-zone JSON telemetry (`ZONE-UPPER`, `ZONE-MID`, `ZONE-LOWER`).
    - **Live Judge Demo 1 (Hotspot / Moisture Alert):** Click the middle `DHT22` (`dht_mid`) and drag its temperature slider above **33°C** (or humidity above **75%**)—the Green `SAFE` LED turns off, the Red `RISK/FAULT` LED illuminates, and the buzzer chirps.
    - **Live Judge Demo 2 (Hardware Fault Injection):** Click the red **`INJECT FAULT`** pushbutton (`GPIO 22`) to cycle live fault modes:
@@ -54,4 +54,11 @@ For physical grain-bag probe deployment in Offline Finals:
    }
    ```
    Call `tcaSelect(i); float t = sht31.readTemperature(); float h = sht31.readHumidity();` inside the zone loop—our existing `isnan(t) || isnan(h)` guard automatically handles probe disconnects with `null` + `"sensor_status": "offline"`.
-4. **Enable Wi-Fi HTTP Ingestion:** In `sketch.ino`, flip `#define ENABLE_PHYSICAL_WIFI_POST 1` and set `WIFI_SSID`, `WIFI_PASS`, and `BACKEND_INGEST_URL` to your backend laptop's LAN IPv4 address (e.g., `http://192.168.1.100:8000/api/readings`). The payload automatically switches `source_mode` to `"esp32_hardware"` and `sensor_id` to `"ESP32-HW-U1/M1/L1"`.
+4. **Enable Wi-Fi HTTP Ingestion:** In `sketch.ino`, flip `#define ENABLE_PHYSICAL_WIFI_POST 1` and configure:
+   - `WIFI_SSID` and `WIFI_PASS`
+   - `BACKEND_INGEST_URL` (use `https://.../api/device/readings` with `ROOT_CA_PEM` pinned in production so `DEVICE_API_KEY` is encrypted in transit)
+   - `DEVICE_API_KEY` matching the backend's `DEVICE_API_KEY` env var
+   - **MQ-135 hardware wiring note:** Power the MQ-135 heater at **5 V** and feed `AOUT` through a **10 kΩ / 20 kΩ voltage divider** (`× 0.667`) before `GPIO 32` so the 3.3 V ESP32 ADC1 is never over-volted; allow ≥ 3 min warmup (24 h burn-in per datasheet).
+   - **Lower-zone RH honesty note:** In the 2× DHT22 physical layout, `ZONE-LOWER` does **not** alias `ZONE-MID` humidity—fit a 3rd DHT22/SHT31 for live `ZONE-LOWER` RH so the backend never receives duplicated sibling RH.
+   - **DS18B20 note:** Set `USE_FIXED_DS18B20_ROMS = true` after scanning 64-bit ROM addresses so probe order cannot swap if one probe is unplugged.
+   - Payload switches `source_mode` to `"esp32_hardware"` and `sensor_id` to `"ESP32-HW-U1/M1/L1"`.

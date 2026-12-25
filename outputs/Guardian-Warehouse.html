@@ -1,8 +1,7 @@
 <!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Smart Storage Guardian · TS-DEMO-01</title>
-<style>@import url("https://fonts.googleapis.com/css2?family=Onest:wght@400;500;550;600;650;700&display=swap");
-*{box-sizing:border-box}
+<style>*{box-sizing:border-box}
 html,body{margin:0;max-width:100%;overflow-x:clip}
-body{color:#112539;background:radial-gradient(ellipse at 61% 37%,#fff,#eef3f7 72%,#e5ebf0) fixed;font:16px/1.45 Onest,"Segoe UI",Arial,sans-serif;--c:#0562bf;--nav-height:68px;--h:var(--nav-height);scrollbar-width:none}
+body{color:#112539;background:radial-gradient(ellipse at 61% 37%,#fff,#eef3f7 72%,#e5ebf0) fixed;font:16px/1.45 Onest,"Segoe UI","Noto Sans Telugu","Nirmala UI",Gautami,Arial,sans-serif;--c:#0562bf;--nav-height:68px;--h:var(--nav-height);scrollbar-width:none}
 body::-webkit-scrollbar,::-webkit-scrollbar{width:0}
 body:has(dialog[open]),body.static{overflow:hidden}
 body:not(.static){height:800vh}
@@ -16,8 +15,8 @@ aside{position:fixed;top:var(--nav-height);left:0;right:0;bottom:0;padding:34px 
 aside h1{font-size:40px}
 aside h1,dialog h2{letter-spacing:-.045em}
 aside em,dialog em{color:#63defe}
-footer{position:fixed;left:0;right:0;bottom:0;top:auto;min-height:24px;padding:4px 12px;font-size:11.5px;line-height:1.3;color:#556674;text-align:center;background:#eff3f7e6;z-index:20;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-button,select,a,input,textarea{pointer-events:auto;cursor:pointer;border:1px solid #ffffff28;background:#112331e8;color:white;font:600 14px inherit;font-family:inherit;font-size:14px;letter-spacing:-.025em;border-radius:9px;padding:9px 14px;text-decoration:none;transition:.2s}
+footer{position:fixed;left:0;right:0;bottom:0;top:auto;min-height:24px;padding:4px 12px;font-size:11.5px;line-height:1.3;color:#556674;text-align:center;background:#eff3f7e6;z-index:20;white-space:normal;overflow-wrap:anywhere}
+button,select,a,input,textarea{pointer-events:auto;cursor:pointer;border:1px solid #ffffff28;background:#112331e8;color:white;font-family:inherit;font-size:14px;font-weight:600;letter-spacing:-.025em;border-radius:9px;padding:9px 14px;text-decoration:none;transition:.2s}
 button:hover,a:hover{border-color:var(--c);color:var(--c)}
 .on,.primary,.primary:hover,.on:hover{background:var(--c);color:#072026;font-weight:650}
 #dock,.box,dialog{background:#091925e6;backdrop-filter:blur(18px);border:1px solid #adfaff32;box-shadow:0 8px 36px #00122426}
@@ -161,7 +160,8 @@ summary{cursor:pointer;color:var(--c)}
  nav{order:5;width:100%;justify-content:flex-start;overflow-x:auto;gap:2px}
  nav a{font-size:12.5px;padding:6px 10px}
  header button,header select,#status{font-size:12px;padding:5px 9px}
- .opening article{top:62px;left:16px;bottom:auto;transform:none;width:min(46vw,330px)}
+ #quickDemo{top:56px;max-width:calc(100% - 24px)}
+ .opening article,.inside article{top:102px;left:16px;bottom:auto;transform:none;width:min(46vw,330px)}
  .opening h1{font-size:clamp(32px,5.2vw,44px);margin:10px 0 14px;line-height:.98}
  .metrics{margin:0 0 16px}
  .metrics span{font-size:17px;padding-right:10px;margin-right:10px}
@@ -269,7 +269,13 @@ let quickDemoLastSec=0
 let quickDemoSeq=Math.max(1000,Math.floor(Date.now()/100)%90000000)
 let quickDemoNotice=''
 const isStandalonePreview=()=>(typeof window!=='undefined'&&Boolean(window.GUARDIAN_STANDALONE_PREVIEW))||(typeof location!=='undefined'&&location.protocol==='file:')
-let ws=null,wsReconnectTimer=null,wsPingTimer=null,inspectedZoneIndex=null,inspectedTitle=null,inspectedSensorId=null
+let ws=null,wsReconnectTimer=null,wsPingTimer=null,wsBackoffMs=2000,wsNeedsRehydrate=false,inspectedZoneIndex=null,inspectedTitle=null,inspectedSensorId=null
+function readLocalLogs(){
+ try{
+  const parsed=JSON.parse((typeof localStorage!=='undefined'&&localStorage.guardianLogs)||'[]')
+  return Array.isArray(parsed)?parsed:[]
+ }catch{return []}
+}
 let saveFeedback=''
 const MIN_AIR_TEMP=-10,MAX_AIR_TEMP=60,MIN_PROBE_TEMP=-10,MAX_PROBE_TEMP=70,HARDWARE_LEASE_MS=120000,WOKWI_PAUSE_MS=18000
 let hardwareLeaseUntilMs=0
@@ -288,6 +294,7 @@ const getDisclaimer=()=>langIndex===0?DISCLAIMER_EN:langIndex===1?DISCLAIMER_TE:
 $('#lang').selectedIndex=langIndex
 $('#lang').onchange=e=>{
  localStorage.guardianLang=langIndex=e.target.selectedIndex
+ if(typeof document!=='undefined'&&document.documentElement)document.documentElement.lang=langIndex===1?'te':'en'
  renderUI()
  if(typeof window!=='undefined'&&typeof window.syncOpsLanguage==='function')window.syncOpsLanguage()
 }
@@ -372,8 +379,8 @@ function sensorReadingSummary(id){
  return fmtPpm(r.gas)
 }
 const fmtPctProb=v=>v===null||v===undefined||!Number.isFinite(Number(v))?'—':(Number(v)*100).toFixed(1)+'%'
-const safe=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const SAFE_PHOTO_RE=/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$/i
+const safe=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')
+const SAFE_PHOTO_RE=/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/i
 const safePhotoUrl=u=>{
  const s=String(u??'').trim()
  return SAFE_PHOTO_RE.test(s)?safe(s):null
@@ -390,7 +397,7 @@ function make(i,temp,rh,gas,core){
  const fault=Boolean(airFault||coreFault||gasFault)
  const subSensorOnlyFault=Boolean(!airFault&&fault)
  const cVal=coreFault?null:(core!=null?Number(core):Number(temp))
- const gVal=gasFault?null:(gas!=null?Number(gas):450)
+ const gVal=gasFault?null:(gas!=null?Number(gas):null)
  const tNum=airFault?null:Number(Number(temp).toFixed(1))
  const hNum=airFault?null:Number(Number(rh).toFixed(1))
  const gasNorm=gVal==null?0:gVal<=100?gVal:Math.min(100,Math.max(0,(gVal-400)/6))
@@ -481,7 +488,7 @@ function mapZoneCardToRow(card,idx,prevRow){
  const risk=riskStringToIndex(riskLevel,fault)
  const temp=airFault?null:Number(Number(reading.temperature_c).toFixed(1))
  const rh=airFault?null:Number(Number(reading.humidity_pct).toFixed(1))
- const core=coreFault?null:(probeProvided?Number(Number(reading.grain_probe_temp_c).toFixed(1)):temp)
+ const core=coreFault?null:(probeProvided?Number(Number(reading.grain_probe_temp_c).toFixed(1)):null)
  const gas=gasFault?null:(gasProvided?Math.round(Number(reading.gas_proxy_ppm)):null)
  const rawSc=rk&&(rk.risk_score??rk.physics_score)
  const score=fault||rawSc==null?null:Math.round(Number(rawSc))
@@ -526,8 +533,8 @@ function mapZoneCardToRow(card,idx,prevRow){
   condensationTierTe:!fault&&rk?rk.condensation_risk_tier_te:null,
   ewmaCusum:!fault&&rk?rk.ewma_cusum:null,
   spatialHotspot:!fault&&rk?rk.spatial_hotspot:null,
-  hotspotConfirmed:Boolean(!fault&&rk&&rk.spatial_hotspot&&(rk.spatial_hotspot.hotspot_confirmed||rk.spatial_hotspot.silo_hotspot_confirmed)),
-  hotspotNodeId:!fault&&rk&&rk.spatial_hotspot&&rk.spatial_hotspot.hotspot_scene_node_id!=null?Number(rk.spatial_hotspot.hotspot_scene_node_id):null,
+  hotspotConfirmed:Boolean(!fault&&rk&&rk.spatial_hotspot&&rk.spatial_hotspot.hotspot_confirmed),
+  hotspotNodeId:!fault&&rk&&rk.spatial_hotspot&&rk.spatial_hotspot.hotspot_confirmed&&(!rk.spatial_hotspot.hotspot_zone_id||rk.spatial_hotspot.hotspot_zone_id===(card.zone_id||ZONES[idx]))&&rk.spatial_hotspot.hotspot_scene_node_id!=null?Number(rk.spatial_hotspot.hotspot_scene_node_id):null,
   pestRiskScore:!fault&&rk&&rk.pest_risk_score!=null?Number(rk.pest_risk_score):null,
   spoilageRiskScore:!fault&&rk&&rk.spoilage_risk_score!=null?Number(rk.spoilage_risk_score):null,
   safeStorageIndex:!fault&&rk&&rk.safe_storage_index!=null?Number(rk.safe_storage_index):null,
@@ -746,7 +753,9 @@ function applyMockQuickDemo(mode){
   buzzer_active:mode!=='normal'
  }
  if(ready&&typeof refreshWorld==='function')refreshWorld()
- renderUI()
+ const activeEl=typeof document!=='undefined'?document.activeElement:null
+ const editingForm=Boolean(page==='alerts'&&activeEl&&typeof activeEl.closest==='function'&&activeEl.closest('aside form, #qrInput'))
+ if(!editingForm)renderUI()
 }
 
 async function pumpQuickDemoFrame(mode,offsetMs=0){
@@ -756,10 +765,16 @@ async function pumpQuickDemoFrame(mode,offsetMs=0){
   const items=buildQuickDemoBatch(mode,offsetMs)
   const resp=await apiJson('/api/readings',{method:'POST',body:JSON.stringify(items)},8000)
   if(resp&&Number(resp.accepted)===0){
-   quickDemoNotice=L(
-    'Live Wokwi/ESP32 priority lease active — stop Wokwi or wait for lease expiry.',
-    'లైవ్ Wokwi/ESP32 ప్రాధాన్యత అమలులో ఉంది — Wokwi ఆపి కొద్దిసేపు వేచి ఉండండి.'
-   )
+   if(resp.suppressed_by_hardware_lease){
+    quickDemoNotice=L(
+     'Live Wokwi/ESP32 priority lease active — stop Wokwi or wait 120s for lease expiry.',
+     'లైవ్ Wokwi/ESP32 ప్రాధాన్యత అమలులో ఉంది — Wokwi ఆపి 120 సెకన్లు వేచి ఉండండి.'
+    )
+   }else if(resp.suppressed_by_demo_override){
+    quickDemoNotice=L('Demo override currently active — try again after scenario finishes.','డెమో ఓవర్‌రైడ్ అమలులో ఉంది.')
+   }else{
+    quickDemoNotice=L('Frame skipped (duplicate sequence).','నకిలీ ఫ్రేమ్ దాటవేయబడింది.')
+   }
    stopQuickDemo(true)
    renderUI()
    return false
@@ -860,7 +875,6 @@ function applyOverview(ov,verSnapshot=null){
   if(!card)return
   const cardIsHw=Boolean(card.latest_reading&&isHardwareSource(card.latest_reading.source_mode))
   if(leaseOn&&!cardIsHw&&rows[idx]&&isHardwareSource(rows[idx].source_mode)){skippedForLiveHw=true;return}
-  if(card.latest_reading&&rows[idx]&&rows[idx].sensor_id===card.latest_reading.sensor_id&&rows[idx].seq_id!=null&&card.latest_reading.seq_id!=null&&card.latest_reading.seq_id<rows[idx].seq_id){skippedForLiveHw=true;return}
   rows[idx]=mapZoneCardToRow(card,idx,rows[idx])
  })
  if(ov.hardware_twin&&!skippedForLiveHw)hardwareTwin=ov.hardware_twin
@@ -872,9 +886,10 @@ function applyOverview(ov,verSnapshot=null){
  if(ready&&typeof refreshWorld==='function')refreshWorld()
 }
 
-function applyHistory(hist){
+function applyHistory(hist,verSnap=null){
  if(!hist||!hist.by_zone)return
  ZONES.forEach((zid,idx)=>{
+  if(verSnap&&zoneIngestVer[idx]!==verSnap[idx])return
   const pts=Array.isArray(hist.by_zone[zid])?hist.by_zone[zid].slice(-24):[]
   if(pts.length){
    rows[idx].series=pts.map(p=>{
@@ -887,7 +902,7 @@ function applyHistory(hist){
      ts:p.timestamp||'',
      temp:bad||p.temperature_c==null?null:Number(Number(p.temperature_c).toFixed(1)),
      rh:bad||p.humidity_pct==null?null:Number(Number(p.humidity_pct).toFixed(1)),
-     core:bad?null:(p.grain_probe_temp_c!=null?Number(Number(p.grain_probe_temp_c).toFixed(1)):(p.temperature_c!=null?Number(Number(p.temperature_c).toFixed(1)):null)),
+     core:bad||p.grain_probe_temp_c==null?null:Number(Number(p.grain_probe_temp_c).toFixed(1)),
      gas:bad||p.gas_proxy_ppm==null?null:Math.round(Number(p.gas_proxy_ppm))
     }
    })
@@ -947,7 +962,9 @@ function applyLiveReading(data){
  }
 
  if(ready&&typeof refreshWorld==='function')refreshWorld()
- renderUI()
+ const activeEl=typeof document!=='undefined'?document.activeElement:null
+ const editingForm=Boolean(page==='alerts'&&activeEl&&typeof activeEl.closest==='function'&&activeEl.closest('aside form, #qrInput'))
+ if(!editingForm)renderUI()
  if($('dialog')&&$('dialog').open&&inspectedZoneIndex===idx){
   if(inspectedSensorId!=null&&typeof detail==='function')detail(inspectedSensorId,idx,true)
   else inspect(idx,inspectedTitle||updated.label,true)
@@ -955,7 +972,7 @@ function applyLiveReading(data){
 }
 
 async function hydrateFromBackend(){
- if(typeof fetch!=='function'){liveMode='mock';updateStatusBadge();return false}
+ if(isStandalonePreview()||typeof fetch!=='function'){liveMode='mock';updateStatusBadge();return false}
  try{
   const verSnap=[...zoneIngestVer]
   const [ovRes,hRes]=await Promise.allSettled([
@@ -973,7 +990,6 @@ async function hydrateFromBackend(){
   liveMode='live'
   applyOverview(ov,verSnap)
   updateStatusBadge()
-  connectWebSocket()
   renderUI()
 
   // Warm up fresh empty DB only when no hardware lease or active scenario is present
@@ -982,13 +998,14 @@ async function hydrateFromBackend(){
   }
 
   const batchId=ov.batch_id||'PADDY-2026-01'
+  const histVerSnap=[...zoneIngestVer]
   const [histRes,alRes,inspRes,benchRes]=await Promise.allSettled([
    apiJson('/api/batches/'+encodeURIComponent(batchId)+'/history?limit=120',{},20000),
    apiJson('/api/alerts?status=ALL&limit=50',{},20000),
    apiJson('/api/inspections?limit=50',{},20000),
    apiJson('/api/benchmarks',{},20000)
   ])
-  if(histRes.status==='fulfilled')applyHistory(histRes.value)
+  if(histRes.status==='fulfilled')applyHistory(histRes.value,histVerSnap)
   if(alRes.status==='fulfilled'&&Array.isArray(alRes.value))alertsData=alRes.value
   if(inspRes.status==='fulfilled'&&Array.isArray(inspRes.value))inspectionsData=inspRes.value
   if(benchRes.status==='fulfilled'&&benchRes.value)benchmarksData=benchRes.value
@@ -1004,15 +1021,20 @@ async function hydrateFromBackend(){
 }
 
 function connectWebSocket(){
- if(typeof WebSocket!=='function')return
+ if(isStandalonePreview()||typeof WebSocket!=='function')return
  if(ws&&ws.readyState<=1)return
  try{
   ws=new WebSocket(WS_URL)
   ws.onopen=()=>{
    liveMode='live'
+   wsBackoffMs=2000
    updateStatusBadge()
    if(wsPingTimer)clearInterval(wsPingTimer)
    wsPingTimer=setInterval(()=>{if(ws&&ws.readyState===1)ws.send('ping')},15000)
+   if(wsNeedsRehydrate){
+    wsNeedsRehydrate=false
+    hydrateFromBackend().catch(()=>{})
+   }
   }
   ws.onmessage=evt=>{
    try{
@@ -1063,13 +1085,16 @@ function connectWebSocket(){
   ws.onerror=()=>{try{ws.close()}catch{}}
   ws.onclose=()=>{
    if(wsPingTimer){clearInterval(wsPingTimer);wsPingTimer=null}
+   if(isStandalonePreview())return
    liveMode=overviewData?'reconnecting':'mock'
+   wsNeedsRehydrate=true
    updateStatusBadge()
    if(wsReconnectTimer)clearTimeout(wsReconnectTimer)
-   wsReconnectTimer=setTimeout(async()=>{
-    const ok=await hydrateFromBackend()
-    if(ok)connectWebSocket()
-   },3000)
+   const delay=Math.min(30000,wsBackoffMs)+Math.floor(Math.random()*400)
+   wsBackoffMs=Math.min(30000,Math.round(wsBackoffMs*1.6))
+   wsReconnectTimer=setTimeout(()=>{
+    connectWebSocket()
+   },delay)
   }
  }catch{
   liveMode='mock'
@@ -1207,7 +1232,7 @@ function dockBadge(r){
 
 function dock(){
  const backLbl=langIndex===0?'Back outside':langIndex===1?'బయటకు':'Back · బయటకు'
- const filtLbls=langIndex===1?['అన్నీ','అధికం','మధ్యస్థం','లోపాలు']:['All','Red','Orange','Faults']
+ const filtLbls=langIndex===1?['అన్నీ','అధికం','మధ్యస్థం','లోపాలు']:langIndex===2?['All · అన్నీ','Red · అధికం','Orange · మధ్య','Faults · లోపాలు']:['All','Red','Orange','Faults']
  return twinStatusHtml()+rows.map(r=>'<button onclick="inspect('+r.i+')">'+dockBadge(r)+'</button>').join('')+filtLbls.map((v,i)=>'<button class="'+(filter===[-1,2,1,3][i]?'on':'')+'" onclick="focusRisk('+[-1,2,1,3][i]+')">'+v+'</button>').join('')+'<button onclick="flat=false;go(0)">'+backLbl+'</button>'
 }
 
@@ -1229,7 +1254,7 @@ function modal(html,keepOpen=false){
 }
 
 function vent(r){
- if(r.fault||r.temp===null||r.rh===null)return 'DATA UNAVAILABLE'
+ if(r.fault||r.temp===null||r.rh===null)return L('DATA UNAVAILABLE','డేటా లేదు')
  let dew=(t,h)=>{let a=Math.log(Math.max(1,h)/100)+17.625*t/(243.04+t);return 243.04*a/(17.625-a)}
  let inside=r.dew!=null?r.dew:dew(r.temp,r.rh),outside=dew(30,72)
  return inside>outside?L('SAFE TO OPEN VENTS','వెంట్లు తెరవవచ్చు'):L('KEEP DOORS SHUT','తలుపులు మూసి ఉంచండి')
@@ -1259,7 +1284,8 @@ function why(r){
 function batchInfo(r){
  const crop=r.grain_type==='wheat'?L('Wheat','గోధుమ'):L('Paddy','వరి ధాన్యం')
  const rate=r.grain_type==='wheat'?28.5:40.4
- return safe(r.id)+' ('+safe(crop)+') · '+r.days+' '+safe(L('days','రోజులు'))+' · '+r.mass+' MT<br><small>QR: '+safe(r.qr_code_payload||'SSG:TS-DEMO-01:'+r.id)+'</small>'+safe(L('Estimated stock value','అంచనా నిల్వ విలువ'))+' ₹'+Math.round(r.mass*1000*rate).toLocaleString('en-IN')
+ const massNum=Number(r.mass)||0
+ return safe(r.id)+' ('+safe(crop)+') · '+safe(r.days)+' '+safe(L('days','రోజులు'))+' · '+safe(r.mass)+' MT<br><small>QR: '+safe(r.qr_code_payload||'SSG:TS-DEMO-01:'+r.id)+'</small>'+safe(L('Estimated stock value','అంచనా నిల్వ విలువ'))+' ₹'+Math.round(massNum*1000*rate).toLocaleString('en-IN')
 }
 
 function fmtTimeTick(ts,fallback){
@@ -1311,12 +1337,13 @@ function buildSensorSparkline(r,spec){
  let airOverlay=''
  let legendSummary=L('Min ','కనిష్టం ')+minV.toFixed(kind==='co2'?0:1)+unit+' · '+L('Max ','గరిష్టం ')+maxV.toFixed(kind==='co2'?0:1)+unit
  if(kind==='air'){
-  const tPts=validPts.map(p=>Number(p.temp)).filter(n=>Number.isFinite(n))
-  if(tPts.length>=2){
-   const tMin=Math.min(...tPts),tMax=Math.max(...tPts),tPad=Math.max(1.0,(tMax-tMin)*0.25)
+  const tEntries=validPts.map((p,idx)=>({idx,v:p.temp})).filter(e=>e.v!==null&&e.v!==undefined&&Number.isFinite(Number(e.v))).map(e=>({idx:e.idx,v:Number(e.v)}))
+  if(tEntries.length>=2){
+   const tVals=tEntries.map(e=>e.v)
+   const tMin=Math.min(...tVals),tMax=Math.max(...tVals),tPad=Math.max(1.0,(tMax-tMin)*0.25)
    const tLo=tMin-tPad,tHi=tMax+tPad
    const toTY=v=>Number((H-padY-((v-tLo)/Math.max(1e-6,tHi-tLo))*(H-2*padY)).toFixed(1))
-   const tPoly=tPts.map((v,idx)=>toX(idx,tPts.length)+','+toTY(v)).join(' ')
+   const tPoly=tEntries.map(e=>toX(e.idx,validPts.length)+','+toTY(e.v)).join(' ')
    airOverlay='<polyline fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="5 3" points="'+tPoly+'"/>'
    legendSummary='RH '+minV.toFixed(1)+'–'+maxV.toFixed(1)+'% · Temp '+tMin.toFixed(1)+'–'+tMax.toFixed(1)+'°C'
   }
@@ -1421,7 +1448,7 @@ function forecast(i,h){
  if(r.fault){el.textContent=L('DATA UNAVAILABLE — Forecast suppressed during sensor fault.','డేటా లేదు — సెన్సార్ లోపం వల్ల అంచనా నిలిపివేయబడింది.');return}
  if(r.forecastTemp6h!=null&&r.forecastRh6h!=null){
   const scale=h/6
-  const projT=Number((r.temp+(r.forecastTemp6h-r.temp)*scale).toFixed(1))
+  const projT=Number(Math.min(MAX_AIR_TEMP,Math.max(MIN_AIR_TEMP,r.temp+(r.forecastTemp6h-r.temp)*scale)).toFixed(1))
   const projRh=Number(Math.min(100,Math.max(5,r.rh+(r.forecastRh6h-r.rh)*scale)).toFixed(1))
   const mlTxt=r.mlProb!=null?' · '+L('12h RF risk prob','12 గం. RF ప్రమాద సంభావ్యత')+' '+fmtPctProb(r.mlProb):''
   el.textContent=h+' '+L('h outlook:','గం. అంచనా:')+' '+projT+'°C · '+projRh+'% RH'+mlTxt+' · '+L('Current:','ప్రస్తుతం:')+' '+r.state
@@ -1497,11 +1524,11 @@ function renderBenchmarkCard(){
  const fs=suite.sensor_fault_safety_rate||{}
  return '<div class=box><em>'+safe(L('Verified Report','ధృవీకరించిన నివేదిక'))+' · '+safe(benchmarksData.source_file||'backend/reports/benchmark_metrics.json')+'</em><h3>'+safe(L('Fixed-Threshold Baseline vs. Smart Storage Guardian','స్థిర పరిమితి అలారం vs స్మార్ట్ స్టోరేజ్ గార్డియన్'))+'</h3>'+
   '<table class=bench><thead><tr><th>'+safe(L('Validation Metric','పరీక్షా ప్రమాణం'))+'</th><th>'+safe(L('Fixed (35°C / 75% RH)','స్థిర అలారం (35°C / 75% RH)'))+'</th><th>'+safe(L('Smart Guardian (Physics + RF)','స్మార్ట్ గార్డియన్ (భౌతిక శాస్త్రం + RF)'))+'</th></tr></thead><tbody>'+
-  '<tr><td>'+safe(L('Humidity Creep Early Lead','తేమ పెరుగుదల ముందస్తు హెచ్చరిక'))+'</td><td>0.00 hrs</td><td><b>+'+fmt(creep.lead_time_hours,' hrs',200,0)+'</b> ('+(creep.lead_time_steps??'—')+' '+safe(L('steps','దశలు'))+')</td></tr>'+
-  '<tr><td>'+safe(L('Mid-Zone Hot Spot Lead','మధ్య జోన్ హాట్‌స్పాట్ ముందస్తు గుర్తింపు'))+'</td><td>0.00 hrs</td><td><b>+'+fmt(hs.lead_time_hours,' hrs',200,0)+'</b> ('+(hs.lead_time_steps??'—')+' '+safe(L('steps','దశలు'))+')</td></tr>'+
+  '<tr><td>'+safe(L('Humidity Creep Early Lead','తేమ పెరుగుదల ముందస్తు హెచ్చరిక'))+'</td><td>0.00 hrs</td><td><b>+'+fmt(creep.lead_time_hours,' hrs',200,0)+'</b> ('+safe(creep.lead_time_steps??'—')+' '+safe(L('steps','దశలు'))+')</td></tr>'+
+  '<tr><td>'+safe(L('Mid-Zone Hot Spot Lead','మధ్య జోన్ హాట్‌స్పాట్ ముందస్తు గుర్తింపు'))+'</td><td>0.00 hrs</td><td><b>+'+fmt(hs.lead_time_hours,' hrs',200,0)+'</b> ('+safe(hs.lead_time_steps??'—')+' '+safe(L('steps','దశలు'))+')</td></tr>'+
   '<tr><td>'+safe(L('False-Alarm Rate (Normal + Gusts)','తప్పుడు అలారం రేటు (సాధారణం + గాలి)'))+'</td><td>'+fmtPctProb(fpr.fixed_threshold_fpr)+' ('+safe(L('Gusts','గాలి'))+' '+fmtPctProb(fpr.fixed_threshold_gust_false_alarm_rate)+')</td><td><b>'+fmtPctProb(fpr.guardian_fpr)+'</b> ('+safe(L('Gusts','గాలి'))+' <b>'+fmtPctProb(fpr.guardian_gust_false_alarm_rate)+'</b>)</td></tr>'+
   '<tr><td>'+safe(L('Precision / Recall / F1','ఖచ్చితత్వం / రీకాల్ / F1'))+'</td><td>'+fmtPctProb(fx.precision)+' / '+fmtPctProb(fx.recall)+' / '+fmtPctProb(fx.f1_score)+'</td><td><b>'+fmtPctProb(gd.precision)+'</b> / <b>'+fmtPctProb(gd.recall)+'</b> / <b>'+fmtPctProb(gd.f1_score)+'</b></td></tr>'+
-  '<tr><td>'+safe(L('Sensor Fault Safety Rate','సెన్సార్ లోప భద్రతా రేటు'))+'</td><td>'+fmt(fs.fixed_threshold_safe_handling_pct,'%',100,0)+'</td><td><b>'+fmt(fs.guardian_safe_handling_pct,'%',100,0)+'</b> ('+(fs.fault_intervals_evaluated??'—')+' '+safe(L('faults guarded','లోపాలు నిరోధించబడ్డాయి'))+')</td></tr>'+
+  '<tr><td>'+safe(L('Sensor Fault Safety Rate','సెన్సార్ లోప భద్రతా రేటు'))+'</td><td>'+fmt(fs.fixed_threshold_safe_handling_pct,'%',100,0)+'</td><td><b>'+fmt(fs.guardian_safe_handling_pct,'%',100,0)+'</b> ('+safe(fs.fault_intervals_evaluated??'—')+' '+safe(L('faults guarded','లోపాలు నిరోధించబడ్డాయి'))+')</td></tr>'+
   '</tbody></table><small>'+safe(getDisclaimer())+'</small></div>'
 }
 
@@ -1512,10 +1539,10 @@ function race(){
   const isOn=liveMode==='live'
    ?(!isSuppressed&&suppressedScenarioIdx===null&&((isRunning&&activeScenario.scenario===s.id)||(!isRunning&&activeScenario.scenario===s.id&&scenario===i)))
    :scenario===i
-  return '<button class="'+(isOn?'on':'')+'" onclick="simulate('+i+',true)">'+safe(L(s.label,s.te||s.label))+'</button>'
+  return '<button class="'+(isOn?'on':'')+'" onclick="simulate('+i+',false)">'+safe(L(s.label,s.te||s.label))+'</button>'
  }).join('')
-  +(isRunning?'<button onclick="stopScenario()">■ '+safe(L('Stop','ఆపు'))+' ('+(activeScenario.steps_completed||0)+'/'+(activeScenario.total_steps||16)+')</button>':'')
-  +(liveMode==='live'&&(demoLeaseOverride||activeScenario.lease_overridden)?'<button class=primary onclick="resumeLiveHardware()">'+L('Resume Live ESP32','ESP32 లైవ్ కొనసాగించు')+'</button>':'')
+  +(isRunning?'<button onclick="stopScenario()">■ '+safe(L('Stop','ఆపు'))+' ('+safe(Number(activeScenario.steps_completed)||0)+'/'+safe(Number(activeScenario.total_steps)||16)+')</button>':'')
+  +(liveMode==='live'&&(demoLeaseOverride||activeScenario.lease_overridden)?'<button class=primary onclick="resumeLiveHardware()">'+safe(L('Resume Live ESP32','ESP32 లైవ్ కొనసాగించు'))+'</button>':'')
  if(liveMode==='live'){
   const focus=rows.find(r=>r.fault)||rows.find(r=>r.riskLevel==='CRITICAL')||rows.find(r=>r.risk>=2)||rows.find(r=>r.risk===1)||rows[1]
   const guardianActive=!focus.fault&&(focus.risk===1||focus.risk===2||focus.riskLevel==='MODERATE'||focus.riskLevel==='HIGH'||focus.riskLevel==='CRITICAL')
@@ -1538,7 +1565,7 @@ function race(){
    ?L('Wi-Fi outage active — '+raceState.offlineQueueDepth+' readings buffered locally','Wi-Fi అంతరాయం — '+raceState.offlineQueueDepth+' రీడింగ్‌లు స్థానికంగా నిల్వ చేయబడ్డాయి')
    :isRunning&&raceState.faultGuardedCount>0
    ?L('Fault Guard isolated '+raceState.faultGuardedCount+' sensor fault frames as DATA UNAVAILABLE','ఫాల్ట్ గార్డ్ '+raceState.faultGuardedCount+' లోప ఫ్రేమ్‌లను డేటా లేదు గా వేరుచేసింది')
-   :isRunning&&raceState.guardianFirstStep!=null&&raceState.fixedFirstStep!=null
+   :isRunning&&raceState.guardianFirstStep!=null&&raceState.fixedFirstStep!=null&&raceState.fixedFirstStep>=raceState.guardianFirstStep
    ?L('Guardian warned '+(raceState.fixedFirstStep-raceState.guardianFirstStep)+' cycles ahead of static alarm','స్థిర అలారం కంటే '+(raceState.fixedFirstStep-raceState.guardianFirstStep)+' దశలు ముందుగానే గార్డియన్ హెచ్చరించింది')
    :isRunning&&raceState.guardianFirstStep!=null
    ?L('Guardian warned at Cycle #'+raceState.guardianFirstStep+' while Fixed Alarm remained silent','స్థిర అలారం నిశ్శబ్దంగా ఉన్నప్పుడే గార్డియన్ దశ #'+raceState.guardianFirstStep+' వద్ద హెచ్చరించింది')
@@ -1638,11 +1665,12 @@ function logs(){
      const color=isF?'#f59e0b':a.risk_level==='CRITICAL'?'#ef4444':a.risk_level==='HIGH'?'#ff6964':a.risk_level==='MODERATE'?'#ffb443':'#53e5a6'
      const msg=L(a.alert_english||'Inspection required.',a.alert_telugu||'తనిఖీ అవసరం.')
      const scVal=a.risk_score??a.physics_score
+     const safeAlertId=Number.isFinite(Number(a.alert_id))?Number(a.alert_id):0
      return '<div class="box '+(isF?'fault':'')+'">'+
-      '<div class=line style="margin:0 0 8px"><b style="color:'+color+'">● #'+a.alert_id+' · '+safe(a.zone_id)+' · '+(isF?L('DATA UNAVAILABLE','డేటా లేదు'):safe(a.risk_level))+'</b><span class="pill '+safe(a.status).toLowerCase()+'">'+safe(statusLabel(a.status))+'</span></div>'+
+      '<div class=line style="margin:0 0 8px"><b style="color:'+color+'">● #'+safe(a.alert_id)+' · '+safe(a.zone_id)+' · '+(isF?safe(L('DATA UNAVAILABLE','డేటా లేదు')):safe(a.risk_level))+'</b><span class="pill '+safe(a.status).toLowerCase()+'">'+safe(statusLabel(a.status))+'</span></div>'+
       '<small>'+safe(L('Risk','ప్రమాదం'))+' '+fmt(isF?null:scVal,'/100',100,0)+' · 12h ML '+fmtPctProb(isF?null:a.ml_risk_prob_12h)+' · '+safe(L('Est. EMC','అంచనా EMC'))+' '+fmt(isF?null:a.estimated_emc_pct,'%',35,0)+'</small>'+
       (typeof renderExplainableAlertBlock==='function'?renderExplainableAlertBlock(a):'<p>'+safe(msg)+'</p>')+
-      (a.status!=='RESOLVED'?'<button onclick="pickAlertForInspection('+a.alert_id+',\''+safe(a.zone_id)+'\')">'+L('Link to inspection','తనిఖీకి జతచేయి')+'</button>':'')+
+      (a.status!=='RESOLVED'?'<button onclick="pickAlertForInspection('+safeAlertId+',\''+safe(a.zone_id)+'\')">'+safe(L('Link to inspection','తనిఖీకి జతచేయి'))+'</button>':'')+
       '</div>'
     }).join('')
     :'<div class=box><p>'+safe(L('No '+alertStatusFilter.toLowerCase()+' alerts recorded yet.','ఇంకా హెచ్చరికలు నమోదు కాలేదు.'))+'</p></div>')
@@ -1650,7 +1678,7 @@ function logs(){
 
  const records=liveMode==='live'
   ?inspectionsData
-  :JSON.parse(localStorage.guardianLogs||'[]').filter(x=>x.id===r.id)
+  :readLocalLogs().filter(x=>x.id===r.id)
  const openAlerts=alertsData.filter(a=>a.status!=='RESOLVED').slice(0,20)
  const filterBar=liveMode==='live'?'<div class=line>'+['ALL','OPEN','ACKNOWLEDGED','RESOLVED'].map(st=>'<button class="'+(alertStatusFilter===st?'on':'')+'" onclick="alertStatusFilter=\''+st+'\';renderUI()">'+safe(statusLabel(st))+'</button>').join('')+'</div>':''
 
@@ -1666,7 +1694,7 @@ function logs(){
   '<small>'+safe(L('Use Lookup or the list if your browser lacks BarcodeDetector QR support.','మీ బ్రౌజర్‌లో QR స్కానర్ లేకపోతే శోధించు లేదా జాబితాను ఉపయోగించండి.'))+'</small><hr>'+
   '<form onsubmit="saveLog(event)">'+
   '<input name=inspector_name required placeholder="'+safe(L('Inspector name (e.g. R. Srinivas)','తనిఖీదారు పేరు (ఉదా: ఆర్. శ్రీనివాస్)'))+'" maxlength=120 value="'+safe(localStorage.guardianInspector||'')+'">'+
-  (liveMode==='live'?'<select name=alert_id aria-label="Linked alert"><option value="">'+safe(L('— Routine check (no linked alert) —','— సాధారణ తనిఖీ (హెచ్చరిక జత చేయలేదు) —'))+'</option>'+openAlerts.map(a=>'<option value="'+a.alert_id+'" '+(String(a.alert_id)===selectedAlertId?'selected':'')+'>#'+a.alert_id+' · '+safe(a.zone_id)+' · '+safe(a.risk_level)+'</option>').join('')+'</select>':'')+
+  (liveMode==='live'?'<select name=alert_id aria-label="Linked alert"><option value="">'+safe(L('— Routine check (no linked alert) —','— సాధారణ తనిఖీ (హెచ్చరిక జత చేయలేదు) —'))+'</option>'+openAlerts.map(a=>'<option value="'+safe(a.alert_id)+'" '+(String(a.alert_id)===selectedAlertId?'selected':'')+'>#'+safe(a.alert_id)+' · '+safe(a.zone_id)+' · '+safe(a.risk_level)+'</option>').join('')+'</select>':'')+
   '<select name=finding><option value="Dry grain — no caking">'+safe(L('Dry grain — no caking','పొడి ధాన్యం — గడ్డకట్టడం లేదు'))+'</option><option value="Moisture / damp sacks found">'+safe(L('Moisture / damp sacks found','తడి / తేమ బస్తాలు కనిపించాయి'))+'</option><option value="Warm core / hot spot">'+safe(L('Warm core / hot spot','వేడి ధాన్యం కోర్ / హాట్‌స్పాట్'))+'</option><option value="Sensor wiring / hardware issue">'+safe(L('Sensor wiring / hardware issue','సెన్సార్ వైరింగ్ / హార్డ్‌వేర్ సమస్య'))+'</option></select>'+
   '<textarea name=action_taken required placeholder="'+safe(L('Action taken / notes (e.g. Opened vents, re-seated probe)','తీసుకున్న చర్య / గమనికలు (ఉదా: వెంట్లు తెరిచాము)'))+'" maxlength=1800></textarea>'+
   '<input type=file name=photo accept="image/*" capture=environment>'+
@@ -1676,7 +1704,7 @@ function logs(){
   '</form><hr><h3>'+safe(L('Inspection history','తనిఖీ చరిత్ర'))+'</h3>'+
   records.map(x=>{
    const photoSrc=safePhotoUrl(x.photo_data_url||x.photo)
-   return '<p><b>'+safe(x.inspector_name||'Supervisor')+'</b> · '+safe(x.zone_id||'')+' · '+safe(x.created_at||x.date||'')+(x.alert_id?' · '+safe(L('Alert','హెచ్చరిక'))+' #'+x.alert_id+' → '+safe(x.linked_alert_status||''):'')+'<br>'+safe(x.finding||'')+' — '+safe(x.action_taken||x.note||'')+'</p>'+(photoSrc?'<img alt="Inspection" src="'+photoSrc+'">':'')
+   return '<p><b>'+safe(x.inspector_name||'Supervisor')+'</b> · '+safe(x.zone_id||'')+' · '+safe(x.created_at||x.date||'')+(x.alert_id?' · '+safe(L('Alert','హెచ్చరిక'))+' #'+safe(x.alert_id)+' → '+safe(x.linked_alert_status||''):'')+'<br>'+safe(x.finding||'')+' — '+safe(x.action_taken||x.note||'')+'</p>'+(photoSrc?'<img alt="Inspection" src="'+photoSrc+'">':'')
   }).join('')+
   (records.length?'':safe(L('No inspections saved yet.','ఇంకా తనిఖీలు సేవ్ కాలేదు.')))+
   '</div></div>'+
@@ -1758,7 +1786,7 @@ async function saveLog(e){
    return
   }
   const localItem={id:batchId,zone_id:zoneId,inspector_name:inspectorName,finding,action_taken:actionTaken,note:actionTaken,photo:photoDataUrl||'',state:alertStatus,date:new Date().toLocaleString()}
-  localStorage.guardianLogs=JSON.stringify([localItem,...JSON.parse(localStorage.guardianLogs||'[]')])
+  localStorage.guardianLogs=JSON.stringify([localItem,...readLocalLogs()])
   saveFeedback='Saved locally (offline preview).'
   renderUI()
  }catch(err){
@@ -1837,7 +1865,11 @@ async function refreshAdditiveBackendPanels(){
  if(trRes.status==='fulfilled'&&trRes.value)traceabilityData=trRes.value
  if(relRes.status==='fulfilled'&&relRes.value)reliabilityData=relRes.value
  if(pqRes.status==='fulfilled'&&pqRes.value)priorityQueueData=pqRes.value
- if(typeof page!=='undefined'&&page==='alerts'&&typeof renderUI==='function')renderUI()
+ if(typeof page!=='undefined'&&page==='alerts'&&typeof renderUI==='function'){
+  const active=typeof document!=='undefined'?document.activeElement:null
+  const editingForm=Boolean(active&&typeof active.closest==='function'&&active.closest('aside form, #qrInput'))
+  if(!editingForm)renderUI()
+ }
 }
 
 async function fetchZoneArimaForecast(zoneId,zoneIdx){
@@ -1888,8 +1920,8 @@ function renderPhase1DrawerBadges(r){
   const cTier=computeLocalCondTier(r)||'LOW'
   const cTierTe=r.condensationTierTe||COND_TIER_TE_MAP[cTier]||cTier
   const cCol=cTier==='CRITICAL'||cTier==='HIGH'?'#ff6964':cTier==='MODERATE'?'#ffb443':'#53e5a6'
-  const pestSc=r.pestRiskScore!=null?r.pestRiskScore:Math.min(100,Math.max(4,Math.round(((r.gas||450)-430)*0.08+Math.max(0,(r.core||r.temp||28)-29)*5)))
-  const spoilSc=r.spoilageRiskScore!=null?r.spoilageRiskScore:Math.min(100,Math.max(6,Math.round(Math.max(0,(r.rh||62)-60)*2.2)))
+  const pestSc=r.pestRiskScore!=null?r.pestRiskScore:Math.min(100,Math.max(4,Math.round(((r.gas??450)-430)*0.08+Math.max(0,(r.core??r.temp??28)-29)*5)))
+  const spoilSc=r.spoilageRiskScore!=null?r.spoilageRiskScore:Math.min(100,Math.max(6,Math.round(Math.max(0,(r.rh??62)-60)*2.2)))
   const spcDrifts=r.ewmaCusum&&Array.isArray(r.ewmaCusum.active_drift_flags)&&r.ewmaCusum.active_drift_flags.length
    ?r.ewmaCusum.active_drift_flags.join(', ')
    :null
@@ -1923,21 +1955,28 @@ function renderPhase3ArimaPanel(r){
  const cached=arimaForecastByZone[r.zone_id]
  const tMetric=cached&&cached.metrics&&cached.metrics.temperature_c?cached.metrics.temperature_c:null
  const rhMetric=cached&&cached.metrics&&cached.metrics.humidity_pct?cached.metrics.humidity_pct:null
- const curT=Number(r.temp||28.5)
- const h6=tMetric&&tMetric.horizons?tMetric.horizons['6h']:{point:Number((r.forecastTemp6h??curT+0.3).toFixed(1)),ci_lower_95:Number((curT-0.5).toFixed(1)),ci_upper_95:Number((curT+1.1).toFixed(1))}
- const h12=tMetric&&tMetric.horizons?tMetric.horizons['12h']:{point:Number((curT+(h6.point-curT)*1.8).toFixed(1)),ci_lower_95:Number((curT-0.8).toFixed(1)),ci_upper_95:Number((curT+1.7).toFixed(1))}
- const h24=tMetric&&tMetric.horizons?tMetric.horizons['24h']:{point:Number((curT+(h6.point-curT)*3.1).toFixed(1)),ci_lower_95:Number((curT-1.2).toFixed(1)),ci_upper_95:Number((curT+2.4).toFixed(1))}
+ if(!tMetric||!tMetric.horizons||!tMetric.horizons['6h']||!tMetric.horizons['12h']||!tMetric.horizons['24h']){
+  const msg=typeof liveMode!=='undefined'&&liveMode==='live'
+   ?L('Loading statsmodels ARIMA forecast & 95% CI from backend…','బ్యాకెండ్ నుండి ARIMA అంచనా & 95% CI లోడ్ అవుతోంది…')
+   :L('ARIMA forecast & 95% CI unavailable in offline preview. Connect to FastAPI backend for live forecasting.','ఆఫ్‌లైన్ ప్రివ్యూలో ARIMA అంచనా అందుబాటులో లేదు. లైవ్ అంచనా కోసం బ్యాకెండ్‌కు కనెక్ట్ చేయండి.')
+  return '<div class=spark-card style="margin-top:8px"><div class=spark-head><b>'+safe(L('ARIMA (6h/12h/24h) Temp Forecast & 95% CI','ARIMA (6/12/24 గం.) ఉష్ణోగ్రత అంచనా & 95% CI'))+'</b></div><small style="margin:0;color:#9fd6ee">'+safe(msg)+'</small></div>'
+ }
+ const curT=r.temp!=null&&Number.isFinite(Number(r.temp))?Number(r.temp):0
+ const h6=tMetric.horizons['6h']
+ const h12=tMetric.horizons['12h']
+ const h24=tMetric.horizons['24h']
  const etaVal=cached&&cached.earliest_breach_eta_hours!=null?cached.earliest_breach_eta_hours:r.breachEtaHours
+ const etaMetric=cached&&cached.earliest_breach_metric?String(cached.earliest_breach_metric).replaceAll('_',' '):'threshold'
  const etaTxt=etaVal!=null
-  ?L('Predicted Breach ETA: '+Number(etaVal).toFixed(1)+' hrs','పరిమితి దాటే అంచనా సమయం: '+Number(etaVal).toFixed(1)+' గం.')
+  ?L('Predicted Breach ETA ('+etaMetric+'): '+Number(etaVal).toFixed(1)+' hrs','పరిమితి దాటే అంచనా ('+etaMetric+'): '+Number(etaVal).toFixed(1)+' గం.')
   :L('No threshold breach predicted within 24h','24 గంటల్లో పరిమితి దాటే ప్రమాదం లేదు')
- const orderTxt=tMetric&&Array.isArray(tMetric.order)?'ARIMA('+tMetric.order.join(',')+')':'ARIMA (6h/12h/24h)'
+ const orderTxt=Array.isArray(tMetric.order)?'ARIMA('+tMetric.order.join(',')+')':'ARIMA (6h/12h/24h)'
 
  const pts=[
   {x:16,pt:curT,lo:curT,hi:curT,lbl:'0h'},
-  {x:102,pt:h6.point,lo:h6.ci_lower_95,hi:h6.ci_upper_95,lbl:'+6h'},
-  {x:196,pt:h12.point,lo:h12.ci_lower_95,hi:h12.ci_upper_95,lbl:'+12h'},
-  {x:312,pt:h24.point,lo:h24.ci_lower_95,hi:h24.ci_upper_95,lbl:'+24h'}
+  {x:102,pt:Number(h6.point),lo:Number(h6.ci_lower_95),hi:Number(h6.ci_upper_95),lbl:'+6h'},
+  {x:196,pt:Number(h12.point),lo:Number(h12.ci_lower_95),hi:Number(h12.ci_upper_95),lbl:'+12h'},
+  {x:312,pt:Number(h24.point),lo:Number(h24.ci_lower_95),hi:Number(h24.ci_upper_95),lbl:'+24h'}
  ]
  const allVals=pts.flatMap(p=>[p.lo,p.hi,35.0])
  const loY=Math.min(...allVals)-1.0,hiY=Math.max(...allVals)+1.0
@@ -1945,7 +1984,7 @@ function renderPhase3ArimaPanel(r){
  const bandPoly=[...pts.map(p=>p.x+','+toY(p.hi)),...pts.slice().reverse().map(p=>p.x+','+toY(p.lo))].join(' ')
  const linePoly=pts.map(p=>p.x+','+toY(p.pt)).join(' ')
  const threshY=toY(35.0)
- const rh24Txt=rhMetric&&rhMetric.horizons&&rhMetric.horizons['24h']?' · 24h RH '+rhMetric.horizons['24h'].point+'%':''
+ const rh24Txt=rhMetric&&rhMetric.horizons&&rhMetric.horizons['24h']?' · 24h RH '+safe(rhMetric.horizons['24h'].point)+'%':''
 
  return '<div class=spark-card style="margin-top:8px">'+
   '<div class=spark-head><b>'+safe(L(orderTxt+' Temp Forecast & 95% CI',orderTxt+' ఉష్ణోగ్రత అంచనా & 95% CI'))+'</b>'+
@@ -1956,7 +1995,7 @@ function renderPhase3ArimaPanel(r){
   '<polyline fill="none" stroke="#68eeff" stroke-width="2.4" points="'+linePoly+'"/>'+
   pts.map(p=>'<circle cx="'+p.x+'" cy="'+toY(p.pt)+'" r="3.2" fill="#68eeff"/>').join('')+
   '</svg>'+
-  '<div class=spark-foot><span>+6h: '+h6.point+'°C · +12h: '+h12.point+'°C</span><span>+24h: '+h24.point+'°C ['+h24.ci_lower_95+'..'+h24.ci_upper_95+']'+safe(rh24Txt)+'</span></div>'+
+  '<div class=spark-foot><span>+6h: '+safe(h6.point)+'°C · +12h: '+safe(h12.point)+'°C</span><span>+24h: '+safe(h24.point)+'°C ['+safe(h24.ci_lower_95)+'..'+safe(h24.ci_upper_95)+']'+rh24Txt+'</span></div>'+
   '</div>'
 }
 
@@ -1979,7 +2018,7 @@ function renderExplainableAlertBlock(a){
 function buildFallbackPriorityQueue(){
  const items=rows.map(r=>{
   const isQ=Boolean(r.fault||r.isQuarantined)
-  const base=isQ?52:Number(r.score||10)
+  const base=isQ?52:Number(r.score??10)
   const hs=r.hotspotConfirmed?14:0
   const etaB=r.breachEtaHours!=null&&r.breachEtaHours<=8?8:0
   const pScore=Math.min(100,Number((base*0.72+hs+etaB).toFixed(1)))
@@ -2029,7 +2068,8 @@ async function markZoneInspectedQuick(zoneId){
   }
  }
  const localItem={id:batchId,zone_id:zoneId,inspector_name:inspector,finding:'Priority Queue Check',action_taken:'Marked inspected from Priority Queue.',note:'Marked inspected.',photo:'',state:'RESOLVED',date:new Date().toLocaleString()}
- localStorage.guardianLogs=JSON.stringify([localItem,...JSON.parse(localStorage.guardianLogs||'[]')])
+ const prevLocal=typeof readLocalLogs==='function'?readLocalLogs():[]
+ localStorage.guardianLogs=JSON.stringify([localItem,...prevLocal])
  quickInspectFeedback=L('Marked '+zoneId+' inspected locally.',zoneId+' తనిఖీ స్థానికంగా నమోదు చేయబడింది.')
  renderUI()
 }
@@ -2043,7 +2083,7 @@ function renderInspectionPriorityQueueCard(){
   const col=item.is_quarantined?'#f59e0b':sc>=75?'#ef4444':sc>=50?'#ff807c':sc>=28?'#ffb443':'#53e5a6'
   return '<div class=box style="padding:14px;background:#0a1e2e;border-color:'+col+'55">'+
    '<div class=line style="margin:0 0 6px;justify-content:space-between">'+
-   '<b style="color:'+col+'">#'+item.rank+' · '+safe(item.zone_id)+'</b>'+
+   '<b style="color:'+col+'">#'+safe(item.rank)+' · '+safe(item.zone_id)+'</b>'+
    '<span class=pill style="color:'+col+';border-color:'+col+'66">'+safe(L('Priority','ప్రాధాన్యత'))+' '+sc.toFixed(1)+'/100</span>'+
    '</div>'+
    '<small style="color:#ffd580;font-weight:600">'+safe(item.reason_code||'')+' · '+safe(L(item.urgency_label_en||'',item.urgency_label_te||''))+'</small>'+
@@ -2066,7 +2106,7 @@ function downloadTraceabilityExport(fmtExt){
  const batchId=(overviewData&&overviewData.batch_id)||'PADDY-2026-01'
  if(liveMode==='live'){
   const url=API_BASE+'/api/batches/'+encodeURIComponent(batchId)+'/traceability?format='+encodeURIComponent(fmtExt)
-  if(typeof window!=='undefined'&&typeof window.open==='function')window.open(url,'_blank')
+  if(typeof window!=='undefined'&&typeof window.open==='function')window.open(url,'_blank','noopener,noreferrer')
   return
  }
  if(typeof Blob!=='function'||typeof URL==='undefined')return
@@ -2076,13 +2116,16 @@ function downloadTraceabilityExport(fmtExt){
   summary_en:'Batch '+batchId+' registered (480 MT, initial moisture 12.8%).',
   summary_te:'బ్యాచ్ '+batchId+' నమోదు చేయబడింది (480 MT, ప్రారంభ తేమ 12.8%).'
  }]
+ const csvEsc=v=>'"'+String(v??'').replaceAll('"','""')+'"'
  const body=fmtExt==='csv'
-  ?'event_id,created_at,batch_id,event_type,actor,summary_en,summary_te\n1,2026-11-01T00:00:00Z,'+batchId+',BATCH_INTAKE,TGSWC Gate,"'+mockEvents[0].summary_en+'","'+mockEvents[0].summary_te+'"\n'
+  ?'event_id,created_at,batch_id,event_type,actor,summary_en,summary_te\n1,2026-11-01T00:00:00Z,'+csvEsc(batchId)+',BATCH_INTAKE,TGSWC Gate,'+csvEsc(mockEvents[0].summary_en)+','+csvEsc(mockEvents[0].summary_te)+'\n'
   :JSON.stringify({batch_id:batchId,events:mockEvents},null,2)
+ const objUrl=URL.createObjectURL(new Blob([body],{type:fmtExt==='csv'?'text/csv':'application/json'}))
  const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([body],{type:fmtExt==='csv'?'text/csv':'application/json'}))
+ a.href=objUrl
  a.download=batchId+'_traceability.'+fmtExt
  a.click()
+ if(typeof setTimeout==='function')setTimeout(()=>{if(typeof URL.revokeObjectURL==='function')URL.revokeObjectURL(objUrl)},1000)
 }
 
 function renderTraceabilityPanel(){
@@ -2251,6 +2294,7 @@ for(let x of [-8,-2,5,10]){
  for(let dx of [-1,0,1])beam(x+dx,5.55,-19.55,.07,1.66,.08,steel)
 }
 for(let x of [-7,5]){beam(x,2.18,-19.79,5.2,4.36,.34,edge);for(let j=0;j<25;j++)beam(x,j*.17+.1,-19.55,4.86,.155,.1,0x98a3a8)}
+for(let s of [-1,1]){beam(s*6.37,7.52,0,.22,.26,40,steel)}
 for(let z of [-16,-8,0,8,16]){
  beam(-11.73,4,z,.31,8,.31,steel)
  for(let s of [-1,1]){
@@ -2258,7 +2302,6 @@ for(let z of [-16,-8,0,8,16]){
  beam(x,3.84,z,.29,7.68,.36,0x969fa3)
  for(let r of [-1,1])beam(x+r*.16,3.84,z,.058,7.68,.51,edge)
  beam(x,.25,z,.54,.48,.62,steel);beam(x,7.48,z,.59,.33,.59,edge)
- beam(x,7.52,0,.22,.26,40,steel)
  shade(x,.032,z,1.9,1.8,.48)
  }
 }
@@ -3037,14 +3080,7 @@ bind('weather','wx',async()=>{
  clearPlan()
  put('wx',_L('Checking current conditions…','ప్రస్తుత వాతావరణం తనిఖీ చేస్తోంది…'))
  try{
-  let data
-  try{data=await apiJson('/api/weather/medchal',{},6500)}
-  catch{
-   const u='https://api.open-meteo.com/v1/forecast?latitude=17.63&longitude=78.48&current=temperature_2m,relative_humidity_2m&timeformat=unixtime'
-   const r=await fetch(u,{signal:AbortSignal.timeout(7000),referrerPolicy:'no-referrer'})
-   const c=(await r.json()).current
-   data={temp:c.temperature_2m,rh:c.relative_humidity_2m,ts:c.time}
-  }
+  const data=await apiJson('/api/weather/medchal',{},6500)
   if(![data.temp,data.rh,data.ts].every(Number.isFinite)||data.temp<-10||data.temp>55||data.rh<5||data.rh>99||Math.abs(Date.now()/1000-data.ts)>5400)throw Error()
   stamp=data.ts
   by('temp').value=data.temp
@@ -3102,7 +3138,8 @@ bind('import','receipt',async()=>{
 if(by('sample'))by('sample').onsubmit=async e=>{
  e.preventDefault()
  try{
-  const r=await post('/api/samples',{...Object.fromEntries(new FormData(e.target)),batch_id:'PADDY-2026-01'})
+  const activeBatch=(typeof overviewData!=='undefined'&&overviewData&&overviewData.batch_id)||'PADDY-2026-01'
+  const r=await post('/api/samples',{...Object.fromEntries(new FormData(e.target)),batch_id:activeBatch})
   put('saved',_L('Saved ','సేవ్ చేయబడింది ')+r.sample_id)
   e.target.reset()
   await refresh()
@@ -3111,10 +3148,15 @@ if(by('sample'))by('sample').onsubmit=async e=>{
  }
 }
 
-bind('trace','log',async()=>save('Guardian-history',await apiJson('/api/trace?code='+encodeURIComponent(by('code').value))))
+bind('trace','log',async()=>save('Guardian-history',await apiJson('/api/trace?limit=250&code='+encodeURIComponent(by('code').value))))
 
 function calculate(){
- const read=id=>{const el=by(id);return el&&el.value!==''&&Number(el.value)>=0?Number(el.value):null}
+ const read=id=>{
+  const el=by(id)
+  if(!el||el.value==='')return null
+  const num=Number(el.value)
+  return Number.isFinite(num)&&num>=0?num:null
+ }
  const kg=read('kg'),rate=read('rate')
  const values=COST_ITEMS.map((_,i)=>read('c'+i))
  const loss=kg==null||rate==null?null:kg*rate
@@ -3142,14 +3184,16 @@ window.openOps=()=>{
  syncOpsLanguage()
  if(!d.open)d.showModal()
  d.scrollTop=0
+ const isOfflinePreview=(typeof isStandalonePreview==='function'&&isStandalonePreview())||(typeof liveMode!=='undefined'&&liveMode!=='live')
+ if(isOfflinePreview){
+  put('notice',_L(
+   'Standalone 3D visual preview (no live risk engine). Run present.py --offline or start_demo.bat for live analytics, TreeSHAP, and 24h What-If planning.',
+   'స్టాండ్అలోన్ 3D విజువల్ ప్రివ్యూ (లైవ్ రిస్క్ ఇంజిన్ లేదు). లైవ్ విశ్లేషణ, TreeSHAP మరియు 24 గం. ప్రణాళిక కోసం present.py --offline లేదా start_demo.bat నడపండి.'
+  ))
+  return
+ }
  refresh().catch(e=>{
-  const isOfflinePreview=(typeof isStandalonePreview==='function'&&isStandalonePreview())||(typeof liveMode!=='undefined'&&liveMode!=='live')
-  put('notice',isOfflinePreview
-   ?_L(
-     'Standalone 3D visual preview (no live risk engine). Run present.py --offline or start_demo.bat for live analytics, TreeSHAP, and 24h What-If planning.',
-     'స్టాండ్అలోన్ 3D విజువల్ ప్రివ్యూ (లైవ్ రిస్క్ ఇంజిన్ లేదు). లైవ్ విశ్లేషణ, TreeSHAP మరియు 24 గం. ప్రణాళిక కోసం present.py --offline లేదా start_demo.bat నడపండి.'
-    )
-   :String(e&&e.message?e.message:e))
+  put('notice',String(e&&e.message?e.message:e))
  })
  apiJson('/api/validation/paddy')
   .then(v=>{lastValidation=v;renderValidationText()})

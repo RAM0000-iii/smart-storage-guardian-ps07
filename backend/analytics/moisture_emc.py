@@ -19,8 +19,8 @@ _HENDERSON_CONSTANTS: dict[str, tuple[float, float, float]] = {
 # ASABE D245.6 Chung-Pfost constants (dry-basis % form):
 # RH = exp( (-A / (T + C)) * exp(-B * M_db) )  =>  M_db = -(1 / B) * ln( -(T + C) * ln(RH) / A )
 _CHUNG_PFOST_CONSTANTS: dict[str, tuple[float, float, float]] = {
-    "paddy": (594.61, 0.2185, 35.703),
-    "wheat": (529.43, 0.1966, 52.515),
+    "paddy": (594.61, 0.21732, 35.703),
+    "wheat": (529.43, 0.17609, 50.998),
 }
 
 

@@ -1,9 +1,10 @@
 @echo off
+chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
 echo ============================================================================
-echo   Smart Storage Guardian (PS-07) — Offline Local SQLite Launcher (:8000)
+echo   Smart Storage Guardian (PS-07) — Offline Local SQLite Launcher (127.0.0.1:8000)
 echo ============================================================================
 
 if exist "%~dp0.venv\Scripts\python.exe" (

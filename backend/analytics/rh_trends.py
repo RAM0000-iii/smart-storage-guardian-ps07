@@ -54,8 +54,8 @@ def _ols_slope_per_hr(points: list[tuple[datetime, float]]) -> float | None:
     if denom < 1e-10:
         return 0.0
     raw_slope = float(np.sum((xs - xm) * (ys - ym)) / denom)
-    # Damp ultra-short spans (< 3 min) gently so 5-second demo jitter doesn't read +400%/hr
-    damp = min(1.0, max(0.15, span_hr / 0.08))
+    # Linearly damp ultra-short spans (< 5 min) toward 0 so 2s jitter never reads +27%/hr.
+    damp = min(1.0, span_hr / 0.08)
     return round(raw_slope * damp, 3)
 
 
@@ -97,16 +97,9 @@ def compute_rh_trend_analysis(
     win_6h = [p for p in valid if (latest_dt - p[0]).total_seconds() <= 6.0 * 3600.0]
     win_24h = [p for p in valid if (latest_dt - p[0]).total_seconds() <= 24.0 * 3600.0]
 
-    if len(win_1h) < 2 and len(valid) >= 2:
-        win_1h = valid[-6:]
-    if len(win_6h) < 2 and len(valid) >= 2:
-        win_6h = valid[-24:]
-    if len(win_24h) < 2 and len(valid) >= 2:
-        win_24h = valid
-
-    s_1h = _ols_slope_per_hr(win_1h)
-    s_6h = _ols_slope_per_hr(win_6h)
-    s_24h = _ols_slope_per_hr(win_24h)
+    s_1h = _ols_slope_per_hr(win_1h) if len(win_1h) >= 2 else None
+    s_6h = _ols_slope_per_hr(win_6h) if len(win_6h) >= 2 else None
+    s_24h = _ols_slope_per_hr(win_24h) if len(win_24h) >= 2 else None
 
     primary_slope = s_1h if s_1h is not None else (s_6h if s_6h is not None else 0.0)
     if primary_slope >= 2.0:

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger("smart_storage.sensor_validation")
 
 SENSOR_MIN_TEMP_C: float = -20.0
 SENSOR_MAX_TEMP_C: float = 85.0
@@ -77,12 +82,23 @@ class SensorCalibrationStore:
                 offsets = dict(existing.get("offsets_c") or {})
                 offsets[sensor_id] = clamped
                 existing["offsets_c"] = offsets
-                self._path.write_text(json.dumps(existing, indent=2) + "\n", encoding="utf-8")
-            except Exception:
-                pass
+                fd, tmp_name = tempfile.mkstemp(dir=str(self._path.parent), suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                        fh.write(json.dumps(existing, indent=2) + "\n")
+                    os.replace(tmp_name, self._path)
+                except Exception:
+                    if os.path.exists(tmp_name):
+                        os.unlink(tmp_name)
+                    raise
+            except Exception as exc:
+                logger.warning("Failed to persist calibration offset for %s: %s", sensor_id, exc)
         return clamped
 
     def record_outcome(self, outcome: TempValidationOutcome) -> None:
+        if outcome.sensor_id not in self._latest_checks and len(self._latest_checks) >= 512:
+            oldest_key = next(iter(self._latest_checks))
+            self._latest_checks.pop(oldest_key, None)
         self._latest_checks[outcome.sensor_id] = outcome
 
     def get_validation_snapshot(self) -> list[dict[str, Any]]:
@@ -176,9 +192,10 @@ def validate_temperature_reading(
     if prev_valid_temp_c is not None and prev_valid_timestamp is not None:
         try:
             dt_sec = abs((_parse_iso_dt(timestamp) - _parse_iso_dt(prev_valid_timestamp)).total_seconds())
-            delta_t = abs(cal_t - float(prev_valid_temp_c))
+            # Compare raw-to-raw rate of change so a nonzero calibration offset never triggers false spikes.
+            delta_t = abs(raw_f - float(prev_valid_temp_c))
             if dt_sec > 0.0:
-                roc_per_min = round((cal_t - float(prev_valid_temp_c)) / (dt_sec / 60.0), 3)
+                roc_per_min = round((raw_f - float(prev_valid_temp_c)) / (dt_sec / 60.0), 3)
             if enforce_roc_spike and dt_sec <= roc_window_sec and delta_t > max_roc_jump_c:
                 outcome = TempValidationOutcome(
                     sensor_id=sensor_id,

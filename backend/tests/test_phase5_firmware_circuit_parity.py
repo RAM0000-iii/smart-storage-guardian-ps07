@@ -178,7 +178,11 @@ def test_circuit_serial_json_payloads_pass_api_and_insights_import(client: TestC
         ],
     )
     assert _matches_operations_js_import_validator(normal_frame)
-    r1 = client.post("/api/readings", json=normal_frame)
+    r1 = client.post(
+        "/api/readings",
+        json=normal_frame,
+        headers={"X-Device-API-Key": "test-secret-esp32-key"},
+    )
     assert r1.status_code == 200, r1.text
     assert r1.json()["accepted"] == 3
 
@@ -201,7 +205,11 @@ def test_circuit_serial_json_payloads_pass_api_and_insights_import(client: TestC
     assert core_fault_frame[1]["grain_probe_temp_c"] is None
     assert core_fault_frame[1]["sensor_status"] == "ok"
     assert _matches_operations_js_import_validator(core_fault_frame)
-    r2 = client.post("/api/readings", json=core_fault_frame)
+    r2 = client.post(
+        "/api/readings",
+        json=core_fault_frame,
+        headers={"X-Device-API-Key": "test-secret-esp32-key"},
+    )
     assert r2.status_code == 200, r2.text
     assert r2.json()["accepted"] == 3
 
@@ -220,7 +228,11 @@ def test_circuit_serial_json_payloads_pass_api_and_insights_import(client: TestC
     assert air_fault_frame[2]["temperature_c"] is None
     assert air_fault_frame[2]["gas_proxy_ppm"] is None
     assert _matches_operations_js_import_validator(air_fault_frame)
-    r3 = client.post("/api/readings", json=air_fault_frame)
+    r3 = client.post(
+        "/api/readings",
+        json=air_fault_frame,
+        headers={"X-Device-API-Key": "test-secret-esp32-key"},
+    )
     assert r3.status_code == 200, r3.text
     assert r3.json()["accepted"] == 3
 

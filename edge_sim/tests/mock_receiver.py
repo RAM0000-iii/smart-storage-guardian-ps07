@@ -53,7 +53,18 @@ class _TelemetryRequestHandler(BaseHTTPRequestHandler):
             self._send_json(404, {"detail": "Not found"})
             return
 
-        content_length = int(self.headers.get("Content-Length", "0"))
+        raw_cl = self.headers.get("Content-Length", "0")
+        try:
+            content_length = int(raw_cl)
+        except ValueError:
+            self._send_json(400, {"detail": "Invalid Content-Length header"})
+            return
+        if content_length < 0:
+            self._send_json(400, {"detail": "Negative Content-Length header"})
+            return
+        if content_length > 1_048_576:
+            self._send_json(413, {"detail": "Payload too large"})
+            return
         raw_body = self.rfile.read(content_length)
 
         with state.lock:
@@ -63,7 +74,45 @@ class _TelemetryRequestHandler(BaseHTTPRequestHandler):
                 return
 
         try:
-            reading = SensorReading.model_validate_json(raw_body)
+            decoded = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            with state.lock:
+                state.invalid_422_count += 1
+            self._send_json(422, {"detail": f"Invalid JSON: {exc}"})
+            return
+
+        if isinstance(decoded, list):
+            accepted = 0
+            duplicates = 0
+            for item in decoded:
+                try:
+                    reading = SensorReading.model_validate(item)
+                except ValidationError as exc:
+                    with state.lock:
+                        state.invalid_422_count += 1
+                    self._send_json(422, {"detail": exc.errors()})
+                    return
+                dedup_key = (reading.sensor_id, reading.seq_id)
+                with state.lock:
+                    if dedup_key in state.seen_keys:
+                        state.duplicate_409_count += 1
+                        duplicates += 1
+                    else:
+                        state.seen_keys.add(dedup_key)
+                        state.received_readings.append(reading)
+                        accepted += 1
+            self._send_json(
+                201,
+                {
+                    "status": "accepted",
+                    "accepted": accepted,
+                    "duplicates_skipped": duplicates,
+                },
+            )
+            return
+
+        try:
+            reading = SensorReading.model_validate(decoded)
         except ValidationError as exc:
             with state.lock:
                 state.invalid_422_count += 1

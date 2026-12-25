@@ -20,10 +20,12 @@ class MQ135CalibrationConfig:
     adc_max: int = 4095
     warmup_seconds: float = 20.0
     ma_window: int = 5
-    # MQ135 CO2/VOC datasheet power-law curve: ppm = scale_a * (Rs_comp / R0) ^ (-exp_b)
+    # MQ135 CO2/VOC power-law curve (GeorgK): ppm = scale_a * (Rs_comp / R0) ^ (-exp_b) yields ABSOLUTE ppm.
     curve_scale_a: float = 116.6020682
     curve_exp_b: float = 2.769034857
     ambient_baseline_ppm: float = 400.0
+    # Voltage divider scale (e.g. 5V heater output -> 10k/20k divider to 3.3V ESP32 ADC1 -> vcc_volts=5.0, divider_ratio=0.667).
+    divider_ratio: float = 1.0
 
 
 @dataclass(slots=True)
@@ -59,7 +61,7 @@ def compute_mq135_temp_rh_corr_factor(temp_c: float | None, rh_pct: float | None
     Normalized around 20°C and 33% RH clean-air reference; higher T and higher RH lower SnO2
     surface resistance Rs, so dividing Rs by c(T, RH) prevents false hot/humid gas surges.
     """
-    t = 25.0 if (temp_c is None or not math.isfinite(float(temp_c))) else max(-10.0, min(60.0, float(temp_c)))
+    t = 25.0 if (temp_c is None or not math.isfinite(float(temp_c))) else max(-10.0, min(38.8, float(temp_c)))
     rh = 60.0 if (rh_pct is None or not math.isfinite(float(rh_pct))) else max(10.0, min(98.0, float(rh_pct)))
     corr = 0.00035 * (t ** 2) - 0.02718 * t + 1.39538 - (rh - 33.0) * 0.0018
     return round(max(0.55, min(1.65, corr)), 4)
@@ -69,13 +71,15 @@ def compute_mq135_rs_kohm(
     adc_value: float,
     config: MQ135CalibrationConfig = MQ135CalibrationConfig(),
 ) -> float | None:
-    """Convert 12-bit ADC count to sensor resistance Rs (kOhm): Rs = RL * (ADC_MAX / ADC - 1)."""
+    """Convert 12-bit ADC count to sensor resistance Rs (kOhm): Rs = RL * (Vcc / Vsensor - 1)."""
     if not math.isfinite(adc_value) or adc_value <= 15.0 or adc_value >= (config.adc_max - 10):
         return None
-    v_out = (adc_value / float(config.adc_max)) * config.vcc_volts
-    if v_out <= 0.01 or v_out >= (config.vcc_volts - 0.01):
+    div = max(0.1, min(1.0, float(config.divider_ratio)))
+    v_adc = (adc_value / float(config.adc_max)) * min(3.3, config.vcc_volts)
+    v_sensor = v_adc / div
+    if v_sensor <= 0.01 or v_sensor >= (config.vcc_volts - 0.01):
         return None
-    rs = config.rl_kohm * ((config.vcc_volts - v_out) / v_out)
+    rs = config.rl_kohm * ((config.vcc_volts - v_sensor) / v_sensor)
     return round(max(0.1, rs), 3)
 
 
@@ -86,7 +90,7 @@ def adc_to_mq135_ppm(
     rh_pct: float | None = 62.0,
     config: MQ135CalibrationConfig = MQ135CalibrationConfig(),
 ) -> float | None:
-    """Direct single-sample conversion from ADC count -> Temp/RH-compensated gas-proxy ppm."""
+    """Direct single-sample conversion from ADC count -> Temp/RH-compensated gas-proxy ppm (absolute curve)."""
     if raw_adc is None:
         return None
     rs = compute_mq135_rs_kohm(float(raw_adc), config)
@@ -95,8 +99,8 @@ def adc_to_mq135_ppm(
     corr = compute_mq135_temp_rh_corr_factor(temp_c, rh_pct)
     rs_comp = rs / corr
     ratio = max(0.08, rs_comp / max(1e-6, config.r0_clean_air_kohm))
-    delta_ppm = config.curve_scale_a * (ratio ** (-config.curve_exp_b))
-    ppm = config.ambient_baseline_ppm + delta_ppm
+    # GeorgK power-law already returns absolute ppm (do NOT add +400 ppm baseline twice).
+    ppm = config.curve_scale_a * (ratio ** (-config.curve_exp_b))
     return round(max(350.0, min(9999.0, ppm)), 1)
 
 
@@ -154,7 +158,7 @@ def process_mq135_reading(
     rs_comp = rs / corr
     ratio = round(max(0.08, rs_comp / max(1e-6, config.r0_clean_air_kohm)), 4)
     ppm = round(
-        max(350.0, min(9999.0, config.ambient_baseline_ppm + config.curve_scale_a * (ratio ** (-config.curve_exp_b)))),
+        max(350.0, min(9999.0, config.curve_scale_a * (ratio ** (-config.curve_exp_b)))),
         1,
     )
 

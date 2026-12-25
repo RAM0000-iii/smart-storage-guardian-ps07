@@ -7,12 +7,20 @@ services:
     startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
+      - key: GUARDIAN_ENV
+        value: "production"
       - key: DATABASE_URL
         sync: false
       - key: DEVICE_API_KEY
         sync: false
+      - key: ADMIN_API_KEY
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: ENABLE_DEMO_ENDPOINTS
+        value: "false"
       - key: ALLOW_SQLITE_FALLBACK
-        value: "true"
+        value: "false"
       - key: GUARDIAN_STALE_SECONDS
         value: "90.0"
       - key: GUARDIAN_HARDWARE_LEASE_SECONDS

@@ -94,19 +94,22 @@ class SPCStreamState:
 
         k_allowance = self.k_sigma * self.sigma_0
         h_thresh = self.h_sigma * self.sigma_0
-        self.c_plus = round(max(0.0, x_val - (self.mu_0 + k_allowance) + self.c_plus), 4)
-        self.c_minus = round(max(0.0, (self.mu_0 - k_allowance) - x_val + self.c_minus), 4)
 
-        # Suppress premature SPC drift alarms during configurable warm-up period
+        # Suppress premature SPC drift alarms & CUSUM windup during configurable warm-up period
         if self.step_count < max(1, int(self.warmup_steps)):
             self.ewma_breach = False
             self.cusum_breach = False
             self.drift_direction = "NONE"
             return self
 
+        # Cap CUSUM accumulators to avoid permanent windup after a recovered excursion.
+        cusum_cap = max(h_thresh * 4.0, 1e-3)
+        self.c_plus = round(min(cusum_cap, max(0.0, x_val - (self.mu_0 + k_allowance) + self.c_plus)), 4)
+        self.c_minus = round(min(cusum_cap, max(0.0, (self.mu_0 - k_allowance) - x_val + self.c_minus)), 4)
+
         # For grain storage risk, upward breaches (rising heat/moisture/RH/gas) are hazardous
-        self.ewma_breach = bool(self.z_t > self.ucl_t or self.z_t < self.lcl_t)
-        self.cusum_breach = bool(self.c_plus > h_thresh or self.c_minus > h_thresh)
+        self.ewma_breach = bool(self.z_t > self.ucl_t)
+        self.cusum_breach = bool(self.c_plus > h_thresh)
 
         if self.z_t > self.ucl_t or self.c_plus > h_thresh:
             self.drift_direction = "UPWARD_DRIFT"
@@ -295,7 +298,7 @@ class EWMACusumManager:
                 continue
             b_id, z_id, m_name = key
             s_key = f"{b_id}|{z_id}|{m_name}"
-            payload_str = json.dumps(asdict(st), ensure_ascii=False)
+            payload_str = json.dumps(asdict(st), ensure_ascii=False, allow_nan=False, sort_keys=True)
             rec = existing_map.get(s_key)
             if rec is None:
                 db.add(
