@@ -43,7 +43,11 @@ async function refreshAdditiveBackendPanels(){
  if(trRes.status==='fulfilled'&&trRes.value)traceabilityData=trRes.value
  if(relRes.status==='fulfilled'&&relRes.value)reliabilityData=relRes.value
  if(pqRes.status==='fulfilled'&&pqRes.value)priorityQueueData=pqRes.value
- if(typeof page!=='undefined'&&page==='alerts'&&typeof renderUI==='function')renderUI()
+ if(typeof page!=='undefined'&&page==='alerts'&&typeof renderUI==='function'){
+  const active=typeof document!=='undefined'?document.activeElement:null
+  const editingForm=Boolean(active&&typeof active.closest==='function'&&active.closest('aside form, #qrInput'))
+  if(!editingForm)renderUI()
+ }
 }
 
 async function fetchZoneArimaForecast(zoneId,zoneIdx){
@@ -94,8 +98,8 @@ function renderPhase1DrawerBadges(r){
   const cTier=computeLocalCondTier(r)||'LOW'
   const cTierTe=r.condensationTierTe||COND_TIER_TE_MAP[cTier]||cTier
   const cCol=cTier==='CRITICAL'||cTier==='HIGH'?'#ff6964':cTier==='MODERATE'?'#ffb443':'#53e5a6'
-  const pestSc=r.pestRiskScore!=null?r.pestRiskScore:Math.min(100,Math.max(4,Math.round(((r.gas||450)-430)*0.08+Math.max(0,(r.core||r.temp||28)-29)*5)))
-  const spoilSc=r.spoilageRiskScore!=null?r.spoilageRiskScore:Math.min(100,Math.max(6,Math.round(Math.max(0,(r.rh||62)-60)*2.2)))
+  const pestSc=r.pestRiskScore!=null?r.pestRiskScore:Math.min(100,Math.max(4,Math.round(((r.gas??450)-430)*0.08+Math.max(0,(r.core??r.temp??28)-29)*5)))
+  const spoilSc=r.spoilageRiskScore!=null?r.spoilageRiskScore:Math.min(100,Math.max(6,Math.round(Math.max(0,(r.rh??62)-60)*2.2)))
   const spcDrifts=r.ewmaCusum&&Array.isArray(r.ewmaCusum.active_drift_flags)&&r.ewmaCusum.active_drift_flags.length
    ?r.ewmaCusum.active_drift_flags.join(', ')
    :null
@@ -129,21 +133,28 @@ function renderPhase3ArimaPanel(r){
  const cached=arimaForecastByZone[r.zone_id]
  const tMetric=cached&&cached.metrics&&cached.metrics.temperature_c?cached.metrics.temperature_c:null
  const rhMetric=cached&&cached.metrics&&cached.metrics.humidity_pct?cached.metrics.humidity_pct:null
- const curT=Number(r.temp||28.5)
- const h6=tMetric&&tMetric.horizons?tMetric.horizons['6h']:{point:Number((r.forecastTemp6h??curT+0.3).toFixed(1)),ci_lower_95:Number((curT-0.5).toFixed(1)),ci_upper_95:Number((curT+1.1).toFixed(1))}
- const h12=tMetric&&tMetric.horizons?tMetric.horizons['12h']:{point:Number((curT+(h6.point-curT)*1.8).toFixed(1)),ci_lower_95:Number((curT-0.8).toFixed(1)),ci_upper_95:Number((curT+1.7).toFixed(1))}
- const h24=tMetric&&tMetric.horizons?tMetric.horizons['24h']:{point:Number((curT+(h6.point-curT)*3.1).toFixed(1)),ci_lower_95:Number((curT-1.2).toFixed(1)),ci_upper_95:Number((curT+2.4).toFixed(1))}
+ if(!tMetric||!tMetric.horizons||!tMetric.horizons['6h']||!tMetric.horizons['12h']||!tMetric.horizons['24h']){
+  const msg=typeof liveMode!=='undefined'&&liveMode==='live'
+   ?L('Loading statsmodels ARIMA forecast & 95% CI from backend…','బ్యాకెండ్ నుండి ARIMA అంచనా & 95% CI లోడ్ అవుతోంది…')
+   :L('ARIMA forecast & 95% CI unavailable in offline preview. Connect to FastAPI backend for live forecasting.','ఆఫ్‌లైన్ ప్రివ్యూలో ARIMA అంచనా అందుబాటులో లేదు. లైవ్ అంచనా కోసం బ్యాకెండ్‌కు కనెక్ట్ చేయండి.')
+  return '<div class=spark-card style="margin-top:8px"><div class=spark-head><b>'+safe(L('ARIMA (6h/12h/24h) Temp Forecast & 95% CI','ARIMA (6/12/24 గం.) ఉష్ణోగ్రత అంచనా & 95% CI'))+'</b></div><small style="margin:0;color:#9fd6ee">'+safe(msg)+'</small></div>'
+ }
+ const curT=r.temp!=null&&Number.isFinite(Number(r.temp))?Number(r.temp):0
+ const h6=tMetric.horizons['6h']
+ const h12=tMetric.horizons['12h']
+ const h24=tMetric.horizons['24h']
  const etaVal=cached&&cached.earliest_breach_eta_hours!=null?cached.earliest_breach_eta_hours:r.breachEtaHours
+ const etaMetric=cached&&cached.earliest_breach_metric?String(cached.earliest_breach_metric).replaceAll('_',' '):'threshold'
  const etaTxt=etaVal!=null
-  ?L('Predicted Breach ETA: '+Number(etaVal).toFixed(1)+' hrs','పరిమితి దాటే అంచనా సమయం: '+Number(etaVal).toFixed(1)+' గం.')
+  ?L('Predicted Breach ETA ('+etaMetric+'): '+Number(etaVal).toFixed(1)+' hrs','పరిమితి దాటే అంచనా ('+etaMetric+'): '+Number(etaVal).toFixed(1)+' గం.')
   :L('No threshold breach predicted within 24h','24 గంటల్లో పరిమితి దాటే ప్రమాదం లేదు')
- const orderTxt=tMetric&&Array.isArray(tMetric.order)?'ARIMA('+tMetric.order.join(',')+')':'ARIMA (6h/12h/24h)'
+ const orderTxt=Array.isArray(tMetric.order)?'ARIMA('+tMetric.order.join(',')+')':'ARIMA (6h/12h/24h)'
 
  const pts=[
   {x:16,pt:curT,lo:curT,hi:curT,lbl:'0h'},
-  {x:102,pt:h6.point,lo:h6.ci_lower_95,hi:h6.ci_upper_95,lbl:'+6h'},
-  {x:196,pt:h12.point,lo:h12.ci_lower_95,hi:h12.ci_upper_95,lbl:'+12h'},
-  {x:312,pt:h24.point,lo:h24.ci_lower_95,hi:h24.ci_upper_95,lbl:'+24h'}
+  {x:102,pt:Number(h6.point),lo:Number(h6.ci_lower_95),hi:Number(h6.ci_upper_95),lbl:'+6h'},
+  {x:196,pt:Number(h12.point),lo:Number(h12.ci_lower_95),hi:Number(h12.ci_upper_95),lbl:'+12h'},
+  {x:312,pt:Number(h24.point),lo:Number(h24.ci_lower_95),hi:Number(h24.ci_upper_95),lbl:'+24h'}
  ]
  const allVals=pts.flatMap(p=>[p.lo,p.hi,35.0])
  const loY=Math.min(...allVals)-1.0,hiY=Math.max(...allVals)+1.0
@@ -151,7 +162,7 @@ function renderPhase3ArimaPanel(r){
  const bandPoly=[...pts.map(p=>p.x+','+toY(p.hi)),...pts.slice().reverse().map(p=>p.x+','+toY(p.lo))].join(' ')
  const linePoly=pts.map(p=>p.x+','+toY(p.pt)).join(' ')
  const threshY=toY(35.0)
- const rh24Txt=rhMetric&&rhMetric.horizons&&rhMetric.horizons['24h']?' · 24h RH '+rhMetric.horizons['24h'].point+'%':''
+ const rh24Txt=rhMetric&&rhMetric.horizons&&rhMetric.horizons['24h']?' · 24h RH '+safe(rhMetric.horizons['24h'].point)+'%':''
 
  return '<div class=spark-card style="margin-top:8px">'+
   '<div class=spark-head><b>'+safe(L(orderTxt+' Temp Forecast & 95% CI',orderTxt+' ఉష్ణోగ్రత అంచనా & 95% CI'))+'</b>'+
@@ -162,7 +173,7 @@ function renderPhase3ArimaPanel(r){
   '<polyline fill="none" stroke="#68eeff" stroke-width="2.4" points="'+linePoly+'"/>'+
   pts.map(p=>'<circle cx="'+p.x+'" cy="'+toY(p.pt)+'" r="3.2" fill="#68eeff"/>').join('')+
   '</svg>'+
-  '<div class=spark-foot><span>+6h: '+h6.point+'°C · +12h: '+h12.point+'°C</span><span>+24h: '+h24.point+'°C ['+h24.ci_lower_95+'..'+h24.ci_upper_95+']'+safe(rh24Txt)+'</span></div>'+
+  '<div class=spark-foot><span>+6h: '+safe(h6.point)+'°C · +12h: '+safe(h12.point)+'°C</span><span>+24h: '+safe(h24.point)+'°C ['+safe(h24.ci_lower_95)+'..'+safe(h24.ci_upper_95)+']'+rh24Txt+'</span></div>'+
   '</div>'
 }
 
@@ -185,7 +196,7 @@ function renderExplainableAlertBlock(a){
 function buildFallbackPriorityQueue(){
  const items=rows.map(r=>{
   const isQ=Boolean(r.fault||r.isQuarantined)
-  const base=isQ?52:Number(r.score||10)
+  const base=isQ?52:Number(r.score??10)
   const hs=r.hotspotConfirmed?14:0
   const etaB=r.breachEtaHours!=null&&r.breachEtaHours<=8?8:0
   const pScore=Math.min(100,Number((base*0.72+hs+etaB).toFixed(1)))
@@ -235,7 +246,8 @@ async function markZoneInspectedQuick(zoneId){
   }
  }
  const localItem={id:batchId,zone_id:zoneId,inspector_name:inspector,finding:'Priority Queue Check',action_taken:'Marked inspected from Priority Queue.',note:'Marked inspected.',photo:'',state:'RESOLVED',date:new Date().toLocaleString()}
- localStorage.guardianLogs=JSON.stringify([localItem,...JSON.parse(localStorage.guardianLogs||'[]')])
+ const prevLocal=typeof readLocalLogs==='function'?readLocalLogs():[]
+ localStorage.guardianLogs=JSON.stringify([localItem,...prevLocal])
  quickInspectFeedback=L('Marked '+zoneId+' inspected locally.',zoneId+' తనిఖీ స్థానికంగా నమోదు చేయబడింది.')
  renderUI()
 }
@@ -249,7 +261,7 @@ function renderInspectionPriorityQueueCard(){
   const col=item.is_quarantined?'#f59e0b':sc>=75?'#ef4444':sc>=50?'#ff807c':sc>=28?'#ffb443':'#53e5a6'
   return '<div class=box style="padding:14px;background:#0a1e2e;border-color:'+col+'55">'+
    '<div class=line style="margin:0 0 6px;justify-content:space-between">'+
-   '<b style="color:'+col+'">#'+item.rank+' · '+safe(item.zone_id)+'</b>'+
+   '<b style="color:'+col+'">#'+safe(item.rank)+' · '+safe(item.zone_id)+'</b>'+
    '<span class=pill style="color:'+col+';border-color:'+col+'66">'+safe(L('Priority','ప్రాధాన్యత'))+' '+sc.toFixed(1)+'/100</span>'+
    '</div>'+
    '<small style="color:#ffd580;font-weight:600">'+safe(item.reason_code||'')+' · '+safe(L(item.urgency_label_en||'',item.urgency_label_te||''))+'</small>'+
@@ -272,7 +284,7 @@ function downloadTraceabilityExport(fmtExt){
  const batchId=(overviewData&&overviewData.batch_id)||'PADDY-2026-01'
  if(liveMode==='live'){
   const url=API_BASE+'/api/batches/'+encodeURIComponent(batchId)+'/traceability?format='+encodeURIComponent(fmtExt)
-  if(typeof window!=='undefined'&&typeof window.open==='function')window.open(url,'_blank')
+  if(typeof window!=='undefined'&&typeof window.open==='function')window.open(url,'_blank','noopener,noreferrer')
   return
  }
  if(typeof Blob!=='function'||typeof URL==='undefined')return
@@ -282,13 +294,16 @@ function downloadTraceabilityExport(fmtExt){
   summary_en:'Batch '+batchId+' registered (480 MT, initial moisture 12.8%).',
   summary_te:'బ్యాచ్ '+batchId+' నమోదు చేయబడింది (480 MT, ప్రారంభ తేమ 12.8%).'
  }]
+ const csvEsc=v=>'"'+String(v??'').replaceAll('"','""')+'"'
  const body=fmtExt==='csv'
-  ?'event_id,created_at,batch_id,event_type,actor,summary_en,summary_te\n1,2026-11-01T00:00:00Z,'+batchId+',BATCH_INTAKE,TGSWC Gate,"'+mockEvents[0].summary_en+'","'+mockEvents[0].summary_te+'"\n'
+  ?'event_id,created_at,batch_id,event_type,actor,summary_en,summary_te\n1,2026-11-01T00:00:00Z,'+csvEsc(batchId)+',BATCH_INTAKE,TGSWC Gate,'+csvEsc(mockEvents[0].summary_en)+','+csvEsc(mockEvents[0].summary_te)+'\n'
   :JSON.stringify({batch_id:batchId,events:mockEvents},null,2)
+ const objUrl=URL.createObjectURL(new Blob([body],{type:fmtExt==='csv'?'text/csv':'application/json'}))
  const a=document.createElement('a')
- a.href=URL.createObjectURL(new Blob([body],{type:fmtExt==='csv'?'text/csv':'application/json'}))
+ a.href=objUrl
  a.download=batchId+'_traceability.'+fmtExt
  a.click()
+ if(typeof setTimeout==='function')setTimeout(()=>{if(typeof URL.revokeObjectURL==='function')URL.revokeObjectURL(objUrl)},1000)
 }
 
 function renderTraceabilityPanel(){

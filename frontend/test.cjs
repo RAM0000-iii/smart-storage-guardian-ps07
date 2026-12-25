@@ -530,13 +530,29 @@ assert.equal(hotspotHalo.visible,true,'3D hotspotHalo must be visible when hotsp
 assert.equal(activeHotspotNodeId,4,'3D hotspotHalo must highlight exact sensor node 4 (Mid Core Probe)')
 assert.equal(Number(hotspotHalo.position.x.toFixed(2)),3.06)
 detail(1)
+const p1DrawerLoadingEn=document.querySelector('dialog').innerHTML
+assert(p1DrawerLoadingEn.includes('Loading statsmodels ARIMA forecast'),'Live drawer with no cached forecast must show loading state')
+liveMode='mock';detail(1)
+const p1DrawerOfflineEn=document.querySelector('dialog').innerHTML
+assert(p1DrawerOfflineEn.includes('unavailable in offline preview'),'Offline drawer must not fabricate ARIMA forecasts')
+liveMode='live'
+arimaForecastByZone['ZONE-MID']={
+ earliest_breach_eta_hours:4.5,
+ earliest_breach_metric:'temperature_c',
+ metrics:{
+  temperature_c:{order:[1,1,0],horizons:{'6h':{point:33.5,ci_lower_95:32.1,ci_upper_95:34.9},'12h':{point:34.8,ci_lower_95:33.0,ci_upper_95:36.6},'24h':{point:36.2,ci_lower_95:34.1,ci_upper_95:38.3}}},
+  humidity_pct:{order:[1,0,0],horizons:{'24h':{point:85.0,ci_lower_95:82.0,ci_upper_95:88.0}}}
+ }
+}
+detail(1)
 const p1DrawerEn=document.querySelector('dialog').innerHTML
 assert(p1DrawerEn.includes('Reliability')&&p1DrawerEn.includes('RH Trend: Rising'),'Missing Phase 1 EN drawer badges')
-assert(p1DrawerEn.includes('Condensation: HIGH')&&p1DrawerEn.includes('Pest Risk')&&p1DrawerEn.includes('Predicted Breach ETA: 4.5 hrs'),'Missing Phase 3 EN condensation/pest/ARIMA UI')
+assert(p1DrawerEn.includes('Condensation: HIGH')&&p1DrawerEn.includes('Pest Risk')&&p1DrawerEn.includes('Predicted Breach ETA (temperature c): 4.5 hrs'),'Missing Phase 3 EN condensation/pest/ARIMA UI')
 langIndex=1;detail(1)
 const p1DrawerTe=document.querySelector('dialog').innerHTML
 assert(p1DrawerTe.includes('విశ్వసనీయత')&&p1DrawerTe.includes('తేమ ధోరణి: పెరుగుతోంది'),'Missing Phase 1 Telugu drawer badges')
-assert(p1DrawerTe.includes('కండెన్సేషన్: అధికం')&&p1DrawerTe.includes('పురుగుల ప్రమాదం')&&p1DrawerTe.includes('పరిమితి దాటే అంచనా సమయం: 4.5 గం.'),'Missing Phase 3 Telugu condensation/pest/ARIMA UI')
+assert(p1DrawerTe.includes('కండెన్సేషన్: అధికం')&&p1DrawerTe.includes('పురుగుల ప్రమాదం')&&p1DrawerTe.includes('పరిమితి దాటే అంచనా (temperature c): 4.5 గం.'),'Missing Phase 3 Telugu condensation/pest/ARIMA UI')
+delete arimaForecastByZone['ZONE-MID']
 rows[1].hotspotConfirmed=false;rows[1].hotspotNodeId=null;refreshWorld()
 assert.equal(hotspotHalo.visible,false,'3D hotspotHalo must hide when hotspot clears')
 document.querySelector('dialog').open=false
@@ -683,6 +699,28 @@ langIndex=0;renderUI();window.syncOpsLanguage()
 assert(document.querySelector('#quickDemo').textContent.includes('Wokwi synced (2 frames)'),'Wokwi pill did not recover to synced (2 frames)')
 resetWokwiSyncState()
 hardwareLeaseUntilMs=0;liveMode='mock';langIndex=0;renderUI()
+
+// Security & bug regression checks:
+// 1. safe() escapes single quotes (prevents JS attribute breakout in onclick handlers)
+assert.equal(safe("x' onclick='alert(1)"),"x&#39; onclick=&#39;alert(1)",'safe() must escape single quotes')
+// 2. safePhotoUrl rejects whitespace-padded / malformed base64 and non-canonical 'jpg'
+assert.equal(safePhotoUrl('data:image/png;base64,not valid!!'),null,'safePhotoUrl must reject malformed base64')
+assert.equal(safePhotoUrl('data:image/jpg;base64,iVBORw0KGgo='),null,'safePhotoUrl must require canonical image/jpeg')
+// 3. hotspotConfirmed must not leak across sibling zones via silo_hotspot_confirmed
+liveMode='live'
+applyLiveReading({
+ reading:{seq_id:950,warehouse_id:'TS-DEMO-01',zone_id:'ZONE-UPPER',batch_id:'PADDY-2026-01',sensor_id:'ESP32-HW-U1',timestamp:'2026-12-24T12:10:00Z',temperature_c:28.1,humidity_pct:61.0,grain_probe_temp_c:28.4,gas_proxy_ppm:430,grain_moisture_measured:null,source_mode:'esp32_hardware',buffered_offline:false,sensor_status:'ok'},
+ risk:{batch_id:'PADDY-2026-01',zone_id:'ZONE-UPPER',timestamp:'2026-12-24T12:10:00Z',data_status:'VALID',risk_level:'LOW',physics_score:10,ml_risk_prob_12h:0.05,disagreement_flag:false,fixed_threshold_triggered:false,top_contributors:[],hotspot_confirmed:false,silo_hotspot_confirmed:true,alert_english:'Low',alert_telugu:'తక్కువ'},
+ hardware_twin:{led_u:'GREEN',led_m:'RED',led_l:'GREEN',buzzer_active:true}
+})
+assert.equal(rows[0].hotspotConfirmed,false,'Sibling silo_hotspot_confirmed must not mark ZONE-UPPER as hotspotConfirmed')
+// 4. alerts[] malicious alert_id must not break out of onclick or leak unescaped quotes
+alertsData=[{alert_id:"1,'x');alert(1)//",zone_id:"ZONE-MID",risk_level:"HIGH",data_status:"VALID",status:"OPEN",alert_english:"Test",alert_telugu:"పరీక్ష"}]
+page='alerts';langIndex=0;renderUI()
+const alertLogHtml=document.querySelector('aside').innerHTML
+assert(alertLogHtml.includes("pickAlertForInspection(0,'ZONE-MID')"),'Non-numeric alert_id was not coerced to 0 in onclick handler')
+assert(!alertLogHtml.includes("'x')"),'Unescaped single quotes leaked into logs() HTML')
+alertsData=[];page='live';liveMode='mock';hardwareLeaseUntilMs=0;renderUI()
 
 assert.equal(consoleErrors.length,0,'Unexpected console errors: '+consoleErrors.join('; '))
 

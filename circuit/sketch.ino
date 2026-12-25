@@ -14,7 +14,9 @@
 //  - Public Cloudflare Tunnel:      "https://<your-tunnel>.trycloudflare.com/api/readings"
 // If no backend tunnel is active, copy the Serial JSON array into Insights -> Wokwi connection.
 const char* API_URL        = "http://host.wokwi.internal:8000/api/readings";
-const char* DEVICE_API_KEY = "";  // Optional: set if backend DEVICE_API_KEY is enabled
+const char* DEVICE_API_KEY = "";  // Set if backend DEVICE_API_KEY is enabled
+// For HTTPS deployments/tunnels, paste your Root CA PEM here (never disable TLS verification in production).
+const char* ROOT_CA_PEM    = "";
 
 // 3x custom SHT31 chips on dual ESP32 I2C buses
 // Wire  (SDA=21, SCL=22): sht_u (0x44), sht_m (0x45)
@@ -142,8 +144,12 @@ int postPayload(const String& payload, String& responseOut) {
   int code = -1;
 
   if (strncmp(API_URL, "https://", 8) == 0) {
+    if (strlen(ROOT_CA_PEM) == 0) {
+      Serial.println("TLS ERR: Set ROOT_CA_PEM before posting to https:// endpoint.");
+      return -2;
+    }
     WiFiClientSecure secureClient;
-    secureClient.setInsecure();  // Demo convenience for Cloudflare Quick Tunnels
+    secureClient.setCACert(ROOT_CA_PEM);
     if (http.begin(secureClient, API_URL)) {
       http.addHeader("Content-Type", "application/json");
       if (strlen(DEVICE_API_KEY) > 0) http.addHeader("X-Device-API-Key", DEVICE_API_KEY);
@@ -192,11 +198,13 @@ void setup() {
     Serial.println(" Continuing in Serial-Bridge mode (no WiFi)");
   }
 
-  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-  int tries = 0;
-  while (time(nullptr) < 1700000000L && tries < 12) {
-    delay(300);
-    tries++;
+  if (WiFi.status() == WL_CONNECTED) {
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+    int tries = 0;
+    while (time(nullptr) < 1700000000L && tries < 12) {
+      delay(300);
+      tries++;
+    }
   }
   Serial.println("Clock Ready: " + getIsoTimestamp());
 
@@ -216,6 +224,11 @@ void loop() {
   float coreU = probeU.getTempCByIndex(0);
   float coreM = probeM.getTempCByIndex(0);
   float coreL = probeL.getTempCByIndex(0);
+  if (loopCounter == 0) {
+    if (fabsf(coreU - 85.0f) < 0.01f) coreU = NAN;
+    if (fabsf(coreM - 85.0f) < 0.01f) coreM = NAN;
+    if (fabsf(coreL - 85.0f) < 0.01f) coreL = NAN;
+  }
 
   float co2M = map(analogRead(CO2_MID_PIN),   0, 4095, 400, 2000);
   float co2L = map(analogRead(CO2_LOWER_PIN), 0, 4095, 400, 2000);
@@ -245,14 +258,18 @@ void loop() {
 
   bool localThresholdOrFault =
       isnan(tU) || isnan(hU) || isnan(tM) || isnan(hM) || isnan(tL) || isnan(hL) ||
+      isnan(coreU) || isnan(coreM) || isnan(coreL) ||
       tU >= 35.0f || tM >= 35.0f || tL >= 35.0f ||
       hU >= 75.0f || hM >= 75.0f || hL >= 75.0f ||
       coreU >= 38.0f || coreM >= 38.0f || coreL >= 38.0f ||
-      coreU < -10.0f || coreM < -10.0f || coreL < -10.0f;
-  bool alarm = (code >= 200 && code < 300)
-               ? (resp.indexOf("HIGH") >= 0 || resp.indexOf("CRITICAL") >= 0 ||
-                  resp.indexOf("DATA_UNAVAILABLE") >= 0 || resp.indexOf("\"buzzer_active\":true") >= 0)
-               : localThresholdOrFault;
+      coreU < -10.0f || coreM < -10.0f || coreL < -10.0f ||
+      co2M >= 1300.0f || co2L >= 1300.0f;
+  // Parse explicit risk_level / buzzer_active JSON fields rather than loose substring matches.
+  bool serverAlarm = (resp.indexOf("\"buzzer_active\":true") >= 0 ||
+                      resp.indexOf("\"risk_level\":\"HIGH\"") >= 0 ||
+                      resp.indexOf("\"risk_level\":\"CRITICAL\"") >= 0 ||
+                      resp.indexOf("\"risk_level\":\"DATA_UNAVAILABLE\"") >= 0);
+  bool alarm = (code >= 200 && code < 300) ? serverAlarm : localThresholdOrFault;
   digitalWrite(LED_PIN, alarm ? HIGH : LOW);
   if (alarm) tone(BUZZER_PIN, 1000, 400);
   else noTone(BUZZER_PIN);

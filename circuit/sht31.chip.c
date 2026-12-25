@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <math.h>
 #include <stdbool.h>
 
 typedef struct {
@@ -31,6 +32,8 @@ static uint8_t sht31_crc8(uint8_t b0, uint8_t b1) {
 static void prepare_measurement(chip_state_t *chip) {
   float t = attr_read_float(chip->temp_attr);
   float h = attr_read_float(chip->hum_attr);
+  if (isnan(t)) t = 22.0f;
+  if (isnan(h)) h = 45.0f;
   if (t < -45.0f) t = -45.0f;
   if (t > 130.0f) t = 130.0f;
   if (h < 0.0f)   h = 0.0f;
@@ -101,6 +104,10 @@ static void on_i2c_disconnect(void *user_data) {
 
 void chip_init(void) {
   chip_state_t *chip = calloc(1, sizeof(chip_state_t));
+  if (!chip) {
+    printf("SHT31 chip ERR: calloc failed\n");
+    return;
+  }
 
   uint32_t addr_attr = attr_init("i2cAddr", 0x44);
   uint32_t addr = attr_read(addr_attr);

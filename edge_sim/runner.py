@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -107,13 +108,27 @@ def run_stream(
     http_timeout: float = 5.0,
     enable_hotkeys: bool = True,
     max_buffer_rows: int = 5000,
+    api_key: str = "",
 ) -> RunnerStats:
     """Execute `dry-run` or `live` telemetry streaming with persistent seq_id & SQLite queue."""
     if mode not in ("dry-run", "live"):
         raise ValueError(f"Unsupported mode '{mode}'. Choose 'dry-run' or 'live'.")
+    if interval < 0:
+        raise ValueError("interval must be >= 0.")
+    if cycles < 0:
+        raise ValueError("cycles must be >= 0.")
+    if http_timeout <= 0:
+        raise ValueError("http_timeout must be > 0.")
+    if outage_duration < 0:
+        raise ValueError("outage_duration must be >= 0.")
 
     stats = RunnerStats()
     manual_outage = False
+    consecutive_failures = 0
+    post_headers: dict[str, str] = {"Content-Type": "application/json"}
+    clean_api_key = (api_key or "").strip()
+    if clean_api_key:
+        post_headers["X-Device-API-Key"] = clean_api_key
 
     if mode == "dry-run":
         log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -135,7 +150,11 @@ def run_stream(
         with httpx.Client(timeout=timeout_cfg, trust_env=trust_env) as client:
 
             def _post_reading(reading: SensorReading) -> int:
-                resp = client.post(url, json=reading.model_dump(mode="json"))
+                resp = client.post(
+                    url,
+                    json=reading.model_dump(mode="json"),
+                    headers=post_headers,
+                )
                 return resp.status_code
 
             if enable_hotkeys and sys.platform == "win32" and sys.stdin and sys.stdin.isatty():
@@ -213,12 +232,20 @@ def run_stream(
                                 stats.acked_duplicates_409 += flush_res.acked_409_duplicate
                                 if flush_res.remaining > 0:
                                     backlog_blocked = True
+                                    consecutive_failures += 1
+                                    hint = (
+                                        " (check --api-key / DEVICE_API_KEY)"
+                                        if "HTTP 401" in (flush_res.halted_reason or "")
+                                        or "HTTP 403" in (flush_res.halted_reason or "")
+                                        else ""
+                                    )
                                     print(
-                                        f"[live:RETRY-WAIT] flush halted ({flush_res.halted_reason}); "
+                                        f"[live:RETRY-WAIT] flush halted ({flush_res.halted_reason}){hint}; "
                                         f"remaining={flush_res.remaining}",
                                         flush=True,
                                     )
                                 elif flush_res.attempted > 0:
+                                    consecutive_failures = 0
                                     print(
                                         f"[live:SYNC-OK] replayed {flush_res.acked_2xx} buffered readings "
                                         f"(409_dups={flush_res.acked_409_duplicate})",
@@ -260,14 +287,22 @@ def run_stream(
                                         cycle_failed = True
                                         if ring_buffer.enqueue(reading):
                                             stats.enqueued_offline += 1
+                                        hint = (
+                                            " (check --api-key / DEVICE_API_KEY)"
+                                            if status in (401, 403)
+                                            else ""
+                                        )
                                         # Enqueue rest of cycle on next iterations via cycle_failed=True
                                         print(
                                             f"[live:HTTP-{status}] {reading.sensor_id} seq={reading.seq_id} "
-                                            f"not ACKed -> queued to SQLite (remaining_in_cycle={len(readings) - idx_r - 1})",
+                                            f"not ACKed{hint} -> queued to SQLite (remaining_in_cycle={len(readings) - idx_r - 1})",
                                             flush=True,
                                         )
 
-                                if not cycle_failed:
+                                if cycle_failed:
+                                    consecutive_failures += 1
+                                else:
+                                    consecutive_failures = 0
                                     print(
                                         f"[live:OK] cycle={sim_cycle.cycle_index} ts={sim_cycle.timestamp} "
                                         f"sent={len(readings)} scenario={scenario}",
@@ -276,7 +311,10 @@ def run_stream(
 
                     stats.cycles_completed += 1
                     if (max_cycles is None or stats.cycles_completed < max_cycles) and interval > 0:
-                        time.sleep(interval)
+                        sleep_sec = interval
+                        if mode == "live" and not outage_active and consecutive_failures > 0:
+                            sleep_sec = min(30.0, max(interval, 1.0) * (2 ** min(consecutive_failures - 1, 5)))
+                        time.sleep(sleep_sec)
 
             except KeyboardInterrupt:
                 print("\n[edge_sim] Interrupted by user (Ctrl+C). Closing SQLite cleanly.", flush=True)
@@ -316,8 +354,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--scenario",
         choices=SCENARIO_NAMES,
-        default="normal",
-        help="Deterministic simulation scenario name.",
+        default=None,
+        help="Deterministic simulation scenario name (defaults to 'mixed_14day_benchmark' for --export-csv, 'normal' otherwise).",
+    )
+    parser.add_argument(
+        "--api-key",
+        type=str,
+        default=os.getenv("DEVICE_API_KEY", ""),
+        help="Optional X-Device-API-Key header for live POSTs (defaults to DEVICE_API_KEY env var).",
     )
     parser.add_argument(
         "--interval",
@@ -385,6 +429,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    if args.interval < 0:
+        parser.error("--interval must be >= 0")
+    if args.cycles < 0:
+        parser.error("--cycles must be >= 0")
+    if args.days < 1:
+        parser.error("--days must be >= 1")
+    if args.step_seconds < 1:
+        parser.error("--step-seconds must be >= 1")
+    if args.outage_duration < 0:
+        parser.error("--outage-duration must be >= 0")
+    if args.timeout <= 0:
+        parser.error("--timeout must be > 0")
 
     did_work = False
 
@@ -395,12 +451,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.export_csv is not None:
         contract_path = export_contract_example()
+        csv_scenario = args.scenario if args.scenario is not None else "mixed_14day_benchmark"
         rows = export_benchmark_csv(
             args.export_csv,
             days=args.days,
             step_seconds=args.step_seconds,
             seed=args.seed,
-            scenario="mixed_14day_benchmark" if args.scenario == "normal" else args.scenario,
+            scenario=csv_scenario,
         )
         print(
             f"[edge_sim] Exported {rows} validated rows -> {args.export_csv} "
@@ -410,9 +467,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.mode is not None or not did_work:
         effective_mode = args.mode or "dry-run"
+        stream_scenario = args.scenario if args.scenario is not None else "normal"
         stats = run_stream(
             mode=effective_mode,
-            scenario=args.scenario,
+            scenario=stream_scenario,
             url=args.url,
             interval=args.interval,
             cycles=args.cycles,
@@ -422,6 +480,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             simulate_outage_after=args.simulate_outage_after,
             outage_duration=args.outage_duration,
             http_timeout=args.timeout,
+            api_key=args.api_key,
         )
         print(
             f"[edge_sim] Completed ({effective_mode}): cycles={stats.cycles_completed} "

@@ -41,6 +41,11 @@ class FlushResult:
     halted_reason: str | None = None
 
 
+def _safe_rollback(conn: sqlite3.Connection) -> None:
+    if conn.in_transaction:
+        conn.execute("ROLLBACK;")
+
+
 class OfflineRingBuffer:
     """SQLite-backed persistent sequence store and bounded FIFO telemetry queue."""
 
@@ -101,6 +106,17 @@ class OfflineRingBuffer:
             ON offline_queue(id ASC);
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS offline_queue_corrupt (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                original_row_id INTEGER,
+                payload_json TEXT NOT NULL,
+                error_detail TEXT NOT NULL,
+                quarantined_at TEXT NOT NULL
+            );
+            """
+        )
 
     def close(self) -> None:
         """Explicitly close SQLite connection so Windows releases WAL/SHM file handles."""
@@ -149,7 +165,7 @@ class OfflineRingBuffer:
             conn.execute("COMMIT;")
             return next_val
         except BaseException:
-            conn.execute("ROLLBACK;")
+            _safe_rollback(conn)
             raise
 
     def count(self) -> int:
@@ -201,7 +217,7 @@ class OfflineRingBuffer:
             conn.execute("COMMIT;")
             return inserted
         except BaseException:
-            conn.execute("ROLLBACK;")
+            _safe_rollback(conn)
             raise
 
     def peek_fifo(self, limit: int = 250) -> list[QueuedRecord]:
@@ -209,28 +225,54 @@ class OfflineRingBuffer:
         if limit < 1:
             return []
         conn = self._require_conn()
-        rows = conn.execute(
-            """
-            SELECT id, payload_json, created_at
-            FROM offline_queue
-            ORDER BY id ASC
-            LIMIT ?;
-            """,
-            (limit,),
-        ).fetchall()
-
         records: list[QueuedRecord] = []
-        for row_id, payload_json, created_at in rows:
-            parsed = SensorReading.model_validate_json(payload_json)
-            if not parsed.buffered_offline:
-                parsed = parsed.model_copy(update={"buffered_offline": True})
-            records.append(
-                QueuedRecord(
-                    row_id=int(row_id),
-                    reading=parsed,
-                    created_at=str(created_at),
+        while len(records) < limit:
+            remaining = limit - len(records)
+            rows = conn.execute(
+                """
+                SELECT id, payload_json, created_at
+                FROM offline_queue
+                ORDER BY id ASC
+                LIMIT ?;
+                """,
+                (remaining,),
+            ).fetchall()
+            if not rows:
+                break
+
+            quarantined_any = False
+            for row_id, payload_json, created_at in rows:
+                try:
+                    parsed = SensorReading.model_validate_json(payload_json)
+                except Exception as exc:
+                    conn.execute("BEGIN IMMEDIATE;")
+                    try:
+                        conn.execute(
+                            """
+                            INSERT INTO offline_queue_corrupt (original_row_id, payload_json, error_detail, quarantined_at)
+                            VALUES (?, ?, ?, ?);
+                            """,
+                            (int(row_id), str(payload_json), f"{type(exc).__name__}: {exc}", utc_now_iso()),
+                        )
+                        conn.execute("DELETE FROM offline_queue WHERE id = ?;", (int(row_id),))
+                        conn.execute("COMMIT;")
+                    except BaseException:
+                        _safe_rollback(conn)
+                        raise
+                    quarantined_any = True
+                    continue
+
+                if not parsed.buffered_offline:
+                    parsed = parsed.model_copy(update={"buffered_offline": True})
+                records.append(
+                    QueuedRecord(
+                        row_id=int(row_id),
+                        reading=parsed,
+                        created_at=str(created_at),
+                    )
                 )
-            )
+            if not quarantined_any:
+                break
         return records
 
     def ack_if_accepted(self, row_id: int, http_status: int) -> bool:
@@ -244,7 +286,7 @@ class OfflineRingBuffer:
             conn.execute("COMMIT;")
             return True
         except BaseException:
-            conn.execute("ROLLBACK;")
+            _safe_rollback(conn)
             raise
 
     def flush(

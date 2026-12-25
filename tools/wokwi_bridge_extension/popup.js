@@ -94,7 +94,11 @@ $('pingBtn').addEventListener('click', async () => {
   const raw = $('targetUrl').value.trim() || DEFAULT_TARGET_URL;
   try {
     const normalized = new URL(raw).toString();
-    await ensureHostPermission(normalized);
+    const granted = await ensureHostPermission(normalized);
+    if (!granted) {
+      $('saveMsg').textContent = 'Host permission was declined for ' + normalized;
+      return;
+    }
     const resp = await chrome.runtime.sendMessage({
       type: 'SSG_PING_HEALTH',
       targetUrl: normalized

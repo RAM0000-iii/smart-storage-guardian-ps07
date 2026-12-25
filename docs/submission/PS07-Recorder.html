@@ -6,7 +6,7 @@ Open this file in Chrome on Windows. Choose the warehouse window and allow micro
 <p id="msg">This records your shared window and voice in one take. No webcam or editing.</p><a id="save" hidden>Download recording</a><br><video controls hidden id="preview"></video>
 <pre id="script">SMART STORAGE GUARDIAN | PS-07 | ONE-TAKE PITCH
 
-Before recording, open the warehouse in Chrome and double-click PRESENT-OFFLINE.bat if the server is stopped. Keep only one server open. Stop Wokwi and wait 21 seconds before using the offline controls. Select Sensor feed &gt; Normal and wait for two updates. Share only the warehouse window. Keep this script on another device. The cues in brackets are silent. Rehearse once with a timer. Aim to finish by 2:55.
+Before recording, open the warehouse in Chrome and double-click PRESENT-OFFLINE.bat if the server is stopped. Keep only one server open. Stop Wokwi and wait 120 seconds (2 minutes) — or restart the server with --offline --fresh-demo — before using the offline controls. Select Demo &gt; Normal and wait for two updates. Share only the warehouse window. Keep this script visible on a second monitor or phone. The cues in brackets are silent. Rehearse once with a timer. Aim to finish by 2:55.
 
 00:00 - 00:25   [Show the 3D warehouse]
 Imagine you are responsible for a warehouse full of paddy. At the entrance, everything looks normal. But deep inside one batch, a small pocket of grain is getting warmer. Where would you inspect first? We are the MRCET team behind Smart Storage Guardian, our solution to Agriculture problem seven.
@@ -20,7 +20,7 @@ Watch the middle zone. I am increasing its simulated grain temperature to about 
 01:25 - 01:55   [Open Insights and show trends]
 A fixed alarm checks whether a reading has crossed a limit. We also ask how fast conditions are changing and how long the grain has been exposed. We estimate condensation risk using the dew point. We use a six-hour trend forecast and a Random Forest model for twelve-hour risk. These forecasts help the operator plan the next inspection.
 
-01:55 - 02:20   [Return to Sensor feed and select Sensor fault]
+01:55 - 02:20   [Return to the Demo bar and select Sensor Fault]
 What if the sensor itself fails? Here the system marks the reading as unavailable. The operator knows to check the equipment before trusting a risk estimate. In our simulation tests, all four hundred and twenty-eight fault intervals passed this check.
 
 02:20 - 02:45   [Restore Normal]
@@ -30,27 +30,50 @@ In a separate set of simulated scenarios, Guardian scored about ninety-five perc
 Guardian tells us where to inspect first. It cannot confirm spoilage or detect toxins. Our next step is to validate these warnings with physical sensors, grain samples and laboratory tests. Thank you.
 </pre><script>
 const el=id=>document.getElementById(id), start=el('start'),end=el('end'),msg=el('msg'),clock=el('clock'),save=el('save'),preview=el('preview')
+let lastBlobUrl=null
 start.onclick=async()=>{
- let screen,mic,rec,interval,deadline,parts=[]
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia||typeof MediaRecorder==='undefined'){
+  msg.textContent='Screen recording APIs are unavailable in this browser. Use latest Chrome or Edge.'
+  return
+ }
+ let screen,mic,rec,interval,deadline,cancelled=false,parts=[]
  const clean=()=>{clearInterval(interval);clearTimeout(deadline);for(const s of [screen,mic])s?.getTracks().forEach(t=>t.stop());start.disabled=false;end.disabled=true}
- const stop=()=>{if(rec?.state==='recording')rec.stop();clean()}
- start.disabled=true
+ const stop=()=>{
+  cancelled=true
+  if(rec&&rec.state==='recording'){try{rec.stop()}catch{clean()}}
+  else clean()
+ }
+ start.disabled=true;end.disabled=false;end.onclick=stop
  try{
- screen=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:24},audio:false})
- mic=await navigator.mediaDevices.getUserMedia({audio:true})
- let mime=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))
- rec=new MediaRecorder(new MediaStream([...screen.getVideoTracks(),...mic.getAudioTracks()]),mime?{mimeType:mime}:{})
- rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)}
- rec.onstop=()=>{clean();if(!parts.length){msg.textContent='No frames captured. Try again.';return}
- let type=parts[0].type||rec.mimeType
- save.download='PS07-Pitch.'+(type.includes('mp4')?'mp4':'webm')
- preview.src=save.href=URL.createObjectURL(new Blob(parts,{type}))
- save.hidden=preview.hidden=false;msg.textContent='Check your sound, screen and duration before submitting. Download again below if needed.';save.click()}
- for(let n=5;n>0;n--){msg.textContent='Recording starts in '+n;await new Promise(r=>setTimeout(r,1000))}
- if(!screen.active||!mic.active)throw Error('Capture stopped')
- rec.start(1000);let begin=performance.now();end.disabled=false;end.onclick=stop;screen.getVideoTracks()[0].onended=stop
- msg.textContent='Recording • automatic stop at 2:59';deadline=setTimeout(stop,179000)
- interval=setInterval(()=>{let s=Math.floor((performance.now()-begin)/1000);clock.textContent='0'+Math.floor(s/60)+':'+String(s%60).padStart(2,'0');if(s>=165)clock.style.color='#ffcf80'},250)
- }catch(e){clean();msg.textContent=e.message+' — Check Chrome screen and microphone permissions and try again.'}
+  screen=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:24},audio:false})
+  mic=await navigator.mediaDevices.getUserMedia({audio:true})
+  const mime=['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m))
+  rec=new MediaRecorder(new MediaStream([...screen.getVideoTracks(),...mic.getAudioTracks()]),mime?{mimeType:mime}:{})
+  rec.ondataavailable=e=>{if(e.data.size)parts.push(e.data)}
+  rec.onerror=ev=>{msg.textContent='Recorder error: '+(ev?.error?.message||'unknown');stop()}
+  rec.onstop=()=>{
+   clean()
+   if(!parts.length){msg.textContent='No frames captured. Try again.';return}
+   const type=parts[0].type||rec.mimeType||'video/webm'
+   if(lastBlobUrl)URL.revokeObjectURL(lastBlobUrl)
+   lastBlobUrl=URL.createObjectURL(new Blob(parts,{type}))
+   save.download='PS07-Pitch.'+(type.includes('mp4')?'mp4':'webm')
+   preview.src=save.href=lastBlobUrl
+   save.hidden=preview.hidden=false
+   msg.textContent='Check your sound, screen and duration before submitting. Download again below if needed.'
+   save.click()
+  }
+  const micTrack=mic.getAudioTracks()[0]
+  if(micTrack)micTrack.onended=()=>{msg.textContent='Microphone disconnected — stopping take.';stop()}
+  for(let n=5;n>0;n--){
+   if(cancelled)return
+   msg.textContent='Recording starts in '+n
+   await new Promise(r=>setTimeout(r,1000))
+  }
+  if(cancelled||!screen.active||!mic.active)throw Error('Capture stopped')
+  rec.start(1000);let begin=performance.now();screen.getVideoTracks()[0].onended=stop
+  msg.textContent='Recording • automatic stop at 2:59';deadline=setTimeout(stop,179000)
+  interval=setInterval(()=>{let s=Math.floor((performance.now()-begin)/1000);clock.textContent='0'+Math.floor(s/60)+':'+String(s%60).padStart(2,'0');if(s>=165)clock.style.color='#ffcf80'},250)
+ }catch(e){clean();msg.textContent=(e&&e.message?e.message:String(e))+' — Check Chrome screen and microphone permissions and try again.'}
 }
 </script></html>

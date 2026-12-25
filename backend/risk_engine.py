@@ -463,9 +463,17 @@ def _detect_single_step_gust(
     t_val: float,
     h_val: float,
     valid_hist: list[dict[str, Any]],
+    *,
+    probe_val: float | None = None,
+    gas_val: float | None = None,
 ) -> bool:
     """Detect brief 1-reading door-opening ambient gust against a calm recent baseline."""
     if len(valid_hist) < 2:
+        return False
+    # Never filter real grain-core self-heating or elevated respiration gas as a harmless door gust.
+    if probe_val is not None and probe_val >= 35.0:
+        return False
+    if gas_val is not None and gas_val >= 900.0:
         return False
     prev1 = valid_hist[-1]
     prev2 = valid_hist[-2]
@@ -473,9 +481,7 @@ def _detect_single_step_gust(
     p1_t, p2_t = float(prev1["temperature_c"]), float(prev2["temperature_c"])
 
     baseline_calm = p1_rh < 71.0 and p2_rh < 71.0 and p1_t < 33.0 and p2_t < 33.0
-    # Genuine warehouse door-opening gusts briefly lift air temp (+2.2..6.0°C, <= 36°C) or RH (+6.5..25%);
-    # extreme temperatures (> 36°C) are severe thermal events, never harmless ambient gusts.
-    if t_val > 36.0 or (t_val - p1_t) > 6.0:
+    if t_val > 36.0 or (t_val - p1_t) > 6.0 or (h_val - p1_rh) > 25.0:
         return False
     sudden_rh_jump = (h_val - p1_rh) >= 6.5
     sudden_t_jump = (t_val - p1_t) >= 2.2
@@ -511,7 +517,13 @@ def compute_feature_vector(
         valid_hist = list(reversed(trimmed))
 
     # Stage 2: 3-point median + moving average smoothing to suppress 1-step transient gusts on synthetic streams
-    is_gust = (not is_hardware_source) and _detect_single_step_gust(t_raw, h_raw, valid_hist)
+    _probe_raw = current.get("grain_probe_temp_c")
+    _probe_num = float(_probe_raw) if (_probe_raw is not None and math.isfinite(float(_probe_raw))) else None
+    _gas_raw = current.get("gas_proxy_ppm")
+    _gas_num = float(_gas_raw) if (_gas_raw is not None and math.isfinite(float(_gas_raw))) else None
+    is_gust = (not is_hardware_source) and _detect_single_step_gust(
+        t_raw, h_raw, valid_hist, probe_val=_probe_num, gas_val=_gas_num
+    )
     recent_window = [*valid_hist[-2:], dict(current)]
     if not is_hardware_source and len(recent_window) >= 3:
         eff_t = float(median([float(r["temperature_c"]) for r in recent_window]))
@@ -806,7 +818,7 @@ def evaluate_zone(
         )
         mq135_warming_up = mq_res.warming_up
         mq135_rs_r0 = mq_res.rs_r0_ratio
-        if current.get("gas_proxy_ppm") is None and current.get("mq135_ppm") is not None:
+        if current.get("gas_proxy_ppm") is None and current.get("mq135_ppm") is not None and not mq_res.warming_up:
             current["gas_proxy_ppm"] = float(current["mq135_ppm"])
         elif current.get("gas_proxy_ppm") is None and not mq_res.warming_up and mq_res.compensated_ppm is not None:
             current["gas_proxy_ppm"] = mq_res.compensated_ppm
@@ -816,6 +828,7 @@ def evaluate_zone(
     if isinstance(current.get("sensor_health"), dict):
         if bool(current["sensor_health"].get("mq135_warming_up")):
             mq135_warming_up = True
+            current["gas_proxy_ppm"] = None
 
     # Stage 7 baseline check computed on raw readings
     fixed_triggered = compute_fixed_threshold(temp_c, rh_pct)
@@ -969,7 +982,10 @@ def evaluate_zone(
             (parse_utc_timestamp(ts) - parse_utc_timestamp(str(prev["timestamp"]))).total_seconds()
         )
         if dt_sec <= 900.0:
-            jump_t = abs(t_val - float(prev["temperature_c"]))
+            # Compare calibrated-vs-calibrated (or raw-vs-raw) so calibration offsets never create false spikes.
+            prev_raw_t = float(prev["temperature_c"])
+            cmp_curr_t = float(raw_temp_c) if (raw_temp_c is not None and math.isfinite(float(raw_temp_c))) else t_val
+            jump_t = abs(cmp_curr_t - prev_raw_t)
             jump_rh = abs(h_val - float(prev["humidity_pct"]))
             if jump_t > 8.0 or jump_rh > 25.0:
                 return build_fault_risk(
@@ -993,7 +1009,8 @@ def evaluate_zone(
     # For `esp32_hardware` / `wokwi_esp32`, untouched Wokwi sliders legitimately emit constant quantized floats
     # indefinitely during live demos; hardware stuck faults trigger strictly when `sensor_status == "stuck"`.
     if not is_hardware_source and len(valid_hist) >= 4:
-        stuck_window = [*valid_hist[-4:], current]
+        curr_cmp = {**current, "temperature_c": float(raw_temp_c)} if (raw_temp_c is not None and math.isfinite(float(raw_temp_c))) else current
+        stuck_window = [*valid_hist[-4:], curr_cmp]
         uniq_t = {round(float(r["temperature_c"]), 4) for r in stuck_window}
         uniq_rh = {round(float(r["humidity_pct"]), 4) for r in stuck_window}
         if len(uniq_t) == 1 and len(uniq_rh) == 1:
@@ -1159,20 +1176,22 @@ def evaluate_zone(
     physics_norm = physics_score / 100.0
     disagreement_flag = False
     disagreement_note: str | None = None
-    if abs(ml_prob - physics_norm) >= 0.28 or (
-        physics_score < 36.0 and ml_prob >= 0.58
-    ) or (physics_score >= 62.0 and ml_prob < 0.35):
+    # Check raw RF probability as well so safety-floor overrides don't silently mask ML extrapolation divergence.
+    eval_ml_for_disagree = raw_ml_prob if ml_floor_applied else ml_prob
+    if abs(eval_ml_for_disagree - physics_norm) >= 0.28 or (
+        physics_score < 36.0 and eval_ml_for_disagree >= 0.58
+    ) or (physics_score >= 62.0 and eval_ml_for_disagree < 0.35):
         disagreement_flag = True
-        if ml_prob > physics_norm:
+        if eval_ml_for_disagree > physics_norm:
             disagreement_note = (
                 f"Physics score is {physics_score:.1f}/100 while 12h Random Forest forecast "
-                f"sees elevated {ml_prob * 100:.1f}% risk probability from rising 6h moisture/heat "
+                f"sees elevated {eval_ml_for_disagree * 100:.1f}% risk probability from rising 6h moisture/heat "
                 f"trajectory (6h forecast: {forecast_temp_6h:.1f}°C, {forecast_rh_6h:.1f}% RH)."
             )
         else:
             disagreement_note = (
-                f"Physics stress score is elevated ({physics_score:.1f}/100) while 12h Random Forest "
-                f"probability remains moderate ({ml_prob * 100:.1f}%); inspect zone to confirm trend."
+                f"Physics stress score is elevated ({physics_score:.1f}/100) while raw 12h Random Forest "
+                f"probability remains lower ({eval_ml_for_disagree * 100:.1f}%); inspect zone to confirm trend."
             )
 
     thermal_weight = max(
@@ -1226,7 +1245,7 @@ def evaluate_zone(
 
     zone_en = _ZONE_LABELS_EN.get(zone_id, zone_id)
     zone_te = _ZONE_LABELS_TE.get(zone_id, zone_id)
-    ahead_of_static = (t_val < 35.0) and (h_val < 75.0)
+    ahead_of_static = (t_val <= 35.0) and (h_val <= 75.0)
 
     if risk_level == "CRITICAL":
         probe_note_en = f", core probe {probe_val:.1f}°C" if probe_val is not None else ""
@@ -1357,13 +1376,13 @@ def evaluate_zone(
             pz = str(p.get("zone_id", ""))
             if pz and _is_valid_numeric_reading(p):
                 z_map[pz] = p
-        sp_res = hotspot_detector.evaluate(z_map)
+        sp_res = hotspot_detector.evaluate(z_map, batch_id=batch_id, frame_key=ts)
         spatial_summary = hotspot_detector.to_zone_dict(sp_res, zone_id)
         hotspot_is_confirmed = bool(spatial_summary["hotspot_confirmed"])
         delta_spatial_val = float(spatial_summary["delta_spatial_c"])
 
     # Phase 3 Item 8: Pest & Spoilage Indicators (Domain Rules + Async Isolation Forest)
-    ambient_warming = bool(temp_slope_hr > 0.35 and cross_delta < 1.5)
+    ambient_warming = bool(temp_slope_hr > 0.35 and delta_spatial_val < 1.5)
     ps_eval = evaluate_pest_and_spoilage_indicators(
         temp_c=t_val,
         rh_pct=h_val,

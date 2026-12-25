@@ -30,11 +30,20 @@
 #include <HTTPClient.h>
 #include <OneWire.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <Wire.h>
 static const char* WIFI_SSID = "YOUR_WAREHOUSE_WIFI_SSID";
 static const char* WIFI_PASS = "YOUR_WAREHOUSE_WIFI_PASSWORD";
-// Replace with the LAN IPv4 or Cloudflare Tunnel URL of the FastAPI backend (never localhost!)
-static const char* BACKEND_INGEST_URL = "http://192.168.1.100:8000/api/readings";
+// Use https:// with a pinned root CA PEM in production so DEVICE_API_KEY is encrypted in transit.
+static const char* BACKEND_INGEST_URL = "https://your-server.example.com/api/device/readings";
+static const char* DEVICE_API_KEY     = "YOUR_DEVICE_API_KEY";
+static const char* ROOT_CA_PEM        = "";
+
+// Optional: set true after scanning your physical DS18B20 64-bit ROM addresses.
+static const bool USE_FIXED_DS18B20_ROMS = false;
+static DeviceAddress DS18B20_ADDR_UPPER = {0};
+static DeviceAddress DS18B20_ADDR_MID   = {0};
+static DeviceAddress DS18B20_ADDR_LOWER = {0};
 
 // Physical 8-Sensor ESP32-DevKitC V4 GPIO Map
 static const uint8_t PIN_ONEWIRE_PROBES = 4;   // 3x DS18B20 (Upper=0, Mid=1, Lower=2)
@@ -87,12 +96,14 @@ static const int   MOISTURE_ADC_WET_SATURATED = 1280;
 static const float MOISTURE_DRY_MC_PCT        = 8.5f;
 static const float MOISTURE_WET_MC_PCT        = 25.5f;
 
-// Physical MQ135 circuit & datasheet constants
+// Physical MQ135 circuit & datasheet constants (5V heater + 10k/20k divider -> 3.3V-safe ADC1)
 static const float MQ135_RL_KOHM           = 10.0f;
 static const float MQ135_R0_CLEAN_AIR_KOHM = 76.63f;
-static const float MQ135_VCC_VOLTS         = 3.3f;
-static const unsigned long MQ135_WARMUP_MS = 20000UL;
+static const float MQ135_VCC_VOLTS         = 5.0f;
+static const float MQ135_DIVIDER_RATIO     = 0.667f;
+static const unsigned long MQ135_WARMUP_MS = 180000UL;  // 3-min min warmup (24h burn-in per datasheet)
 static const size_t MQ135_MA_WINDOW        = 5;
+static const uint32_t SEQ_BOOT_STRIDE      = 1000UL;
 
 static const char* WAREHOUSE_ID = "TS-DEMO-01";
 static const char* BATCH_ID     = "PADDY-2026-01";
@@ -130,10 +141,13 @@ static ZoneNode g_zones[3] = {
 
 static Preferences g_prefs;
 static uint8_t g_faultMode = 0;  // 0=normal, 1=mid_offline, 2=lower_implausible, 3=upper_stuck
-static bool g_lastBtnState = HIGH;
+static bool g_rawBtnState = HIGH;
+static bool g_stableBtnState = HIGH;
 static unsigned long g_lastDebounceMs = 0;
 static unsigned long g_lastTelemetryMs = 0;
+static unsigned long g_lastWifiRetryMs = 0;
 static unsigned long g_bootMs = 0;
+static bool g_firstProbeRead = true;
 static const unsigned long TELEMETRY_INTERVAL_MS = 2000;
 
 // MQ135 moving-average ring buffer
@@ -180,14 +194,16 @@ static float computeMq135CompensatedPpm(int rawAdc, float tempC, float rhPct, fl
   for (size_t i = 0; i < g_mq135Count; ++i) sumAdc += g_mq135Ring[i];
   float filtAdc = static_cast<float>(sumAdc) / static_cast<float>(g_mq135Count);
 
-  float vOut = (filtAdc / 4095.0f) * MQ135_VCC_VOLTS;
+  float vAdc = (filtAdc / 4095.0f) * 3.3f;
+  float vOut = vAdc / MQ135_DIVIDER_RATIO;
   if (vOut <= 0.01f || vOut >= (MQ135_VCC_VOLTS - 0.01f)) {
     if (outRsR0) *outRsR0 = NAN;
     return NAN;
   }
   float rsKohm = MQ135_RL_KOHM * ((MQ135_VCC_VOLTS - vOut) / vOut);
 
-  float tRef = isnan(tempC) ? 25.0f : constrain(tempC, -10.0f, 60.0f);
+  // Clamp tRef <= 38.8C (vertex of quadratic curve) so correction never inverts at high temps.
+  float tRef = isnan(tempC) ? 25.0f : constrain(tempC, -10.0f, 38.8f);
   float hRef = isnan(rhPct) ? 60.0f : constrain(rhPct, 10.0f, 98.0f);
   float corr = 0.00035f * tRef * tRef - 0.02718f * tRef + 1.39538f - (hRef - 33.0f) * 0.0018f;
   corr = constrain(corr, 0.55f, 1.65f);
@@ -197,8 +213,8 @@ static float computeMq135CompensatedPpm(int rawAdc, float tempC, float rhPct, fl
   if (ratio < 0.08f) ratio = 0.08f;
   if (outRsR0) *outRsR0 = round2(ratio);
 
-  float deltaPpm = 116.6020682f * powf(ratio, -2.769034857f);
-  float ppm = constrain(400.0f + deltaPpm, 350.0f, 9999.0f);
+  // GeorgK power-law yields absolute ppm (do not add +400 ppm baseline twice).
+  float ppm = constrain(116.6020682f * powf(ratio, -2.769034857f), 350.0f, 9999.0f);
   return round1(ppm);
 }
 
@@ -216,8 +232,8 @@ static void formatUtcIsoTimestamp(char* outBuf, size_t outLen) {
 }
 
 static uint32_t nextPersistedSeqId(ZoneNode& node) {
+  // Boot-block NVS strategy: block was reserved once in setup(), increment in RAM to avoid flash wear.
   node.lastSeqId += 1;
-  g_prefs.putULong(node.nvsKey, node.lastSeqId);
   return node.lastSeqId;
 }
 
@@ -225,10 +241,13 @@ static void pollFaultButton() {
 #if !ENABLE_PHYSICAL_WIFI_POST
   bool reading = digitalRead(PIN_FAULT_BTN);
   unsigned long nowMs = millis();
-  if (reading != g_lastBtnState && (nowMs - g_lastDebounceMs) > 60) {
+  if (reading != g_rawBtnState) {
+    g_rawBtnState = reading;
     g_lastDebounceMs = nowMs;
-    g_lastBtnState = reading;
-    if (reading == LOW) {
+  }
+  if ((nowMs - g_lastDebounceMs) > 60 && reading != g_stableBtnState) {
+    g_stableBtnState = reading;
+    if (g_stableBtnState == LOW) {
       g_faultMode = (g_faultMode + 1) % 4;
       if (g_faultMode != 3) {
         g_zones[0].hasStuckSnapshot = false;
@@ -325,14 +344,18 @@ static void emitZoneReading(
 #endif
   }
 
-  if (mq135Raw > 15 && mq135Raw < 4085) {
-    doc["mq135_raw"] = mq135Raw;
-  }
-  if (!isnan(moistureMidPct)) {
-    doc["moisture_mid"] = moistureMidPct;
-  }
-  if (!isnan(moistureLowerPct)) {
-    doc["moisture_lower"] = moistureLowerPct;
+  if (!isOffline) {
+    if (mq135Raw > 15 && mq135Raw < 4085) {
+      doc["mq135_raw"] = mq135Raw;
+    }
+#if ENABLE_PHYSICAL_WIFI_POST
+    if (zoneIdx == 1 && !isnan(moistureMidPct)) {
+      doc["moisture_mid"] = moistureMidPct;
+    }
+    if (zoneIdx == 2 && !isnan(moistureLowerPct)) {
+      doc["moisture_lower"] = moistureLowerPct;
+    }
+#endif
   }
 
   JsonObject health = doc["sensor_health"].to<JsonObject>();
@@ -353,11 +376,32 @@ static void emitZoneReading(
 #if ENABLE_PHYSICAL_WIFI_POST
   if (WiFi.status() == WL_CONNECTED) {
     HTTPClient http;
-    http.begin(BACKEND_INGEST_URL);
-    http.addHeader("Content-Type", "application/json");
-    int httpCode = http.POST(jsonLine);
-    (void)httpCode;
-    http.end();
+    http.setConnectTimeout(4000);
+    http.setTimeout(5000);
+    bool began = false;
+    bool isHttps = strncmp(BACKEND_INGEST_URL, "https://", 8) == 0;
+    WiFiClientSecure tlsClient;
+    if (isHttps) {
+      if (strlen(ROOT_CA_PEM) > 0) {
+        tlsClient.setCACert(ROOT_CA_PEM);
+        began = http.begin(tlsClient, BACKEND_INGEST_URL);
+      } else {
+        Serial.println("{\"warn\":\"ROOT_CA_PEM_unset_skipping_https_post\"}");
+      }
+    } else {
+      began = http.begin(BACKEND_INGEST_URL);
+    }
+    if (began) {
+      http.addHeader("Content-Type", "application/json");
+      if (strlen(DEVICE_API_KEY) > 0) {
+        http.addHeader("X-Device-API-Key", DEVICE_API_KEY);
+      }
+      int httpCode = http.POST(jsonLine);
+      if (httpCode < 200 || httpCode >= 300) {
+        Serial.printf("{\"warn\":\"http_post_failed\",\"status\":%d}\n", httpCode);
+      }
+      http.end();
+    }
   }
 #endif
 }
@@ -390,7 +434,10 @@ void setup() {
     if (g_zones[i].hasDht) {
       g_zones[i].dht.setup(g_zones[i].dhtPin, DHTesp::DHT22);
     }
-    g_zones[i].lastSeqId = g_prefs.getULong(g_zones[i].nvsKey, 0UL);
+    uint32_t savedBase = g_prefs.getULong(g_zones[i].nvsKey, 0UL);
+    uint32_t nextBase = savedBase + SEQ_BOOT_STRIDE;
+    g_prefs.putULong(g_zones[i].nvsKey, nextBase);
+    g_zones[i].lastSeqId = nextBase;
   }
 
 #if ENABLE_PHYSICAL_WIFI_POST
@@ -400,7 +447,9 @@ void setup() {
   while (WiFi.status() != WL_CONNECTED && (millis() - wifiStart) < 8000UL) {
     delay(250);
   }
-  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+  if (WiFi.status() == WL_CONNECTED) {
+    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+  }
 #endif
 }
 
@@ -408,6 +457,12 @@ void loop() {
   pollFaultButton();
 
   unsigned long nowMs = millis();
+#if ENABLE_PHYSICAL_WIFI_POST
+  if (WiFi.status() != WL_CONNECTED && (nowMs - g_lastWifiRetryMs) > 15000UL) {
+    g_lastWifiRetryMs = nowMs;
+    WiFi.reconnect();
+  }
+#endif
   if (nowMs - g_lastTelemetryMs < TELEMETRY_INTERVAL_MS) {
     delay(20);
     return;
@@ -426,12 +481,16 @@ void loop() {
 
 #if ENABLE_PHYSICAL_WIFI_POST
   g_ds18b20.requestTemperatures();
+  DeviceAddress* fixedAddrs[3] = {&DS18B20_ADDR_UPPER, &DS18B20_ADDR_MID, &DS18B20_ADDR_LOWER};
   for (size_t i = 0; i < 3; ++i) {
-    float pt = g_ds18b20.getTempCByIndex(static_cast<uint8_t>(i));
-    if (pt > -50.0f && pt <= 85.0f) {
+    float pt = USE_FIXED_DS18B20_ROMS
+        ? g_ds18b20.getTempC(*fixedAddrs[i])
+        : g_ds18b20.getTempCByIndex(static_cast<uint8_t>(i));
+    if (pt > -50.0f && pt <= 85.0f && !(g_firstProbeRead && fabsf(pt - 85.0f) < 0.01f)) {
       probeTemps[i] = pt;
     }
   }
+  g_firstProbeRead = false;
   int rawMoistMid   = analogRead(PIN_MOISTURE_MID);
   int rawMoistLower = analogRead(PIN_MOISTURE_LOWER);
   float moistMidPct   = calibrateCapacitiveMoisturePct(rawMoistMid);
@@ -456,9 +515,9 @@ void loop() {
       t = th.temperature;
       h = th.humidity;
     } else {
-      // Lower zone uses DS18B20 grain probe temperature + Mid DHT22 interstitial RH when only 2x DHT22 are fitted
+      // Never alias sibling ZONE-MID RH onto ZONE-LOWER; fit a 3rd DHT22/SHT31 for lower RH.
       t = probeTemps[i];
-      h = humidities[1];
+      h = NAN;
     }
 
     // Live pushbutton fault injection modes for browser demos

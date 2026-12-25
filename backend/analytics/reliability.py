@@ -16,6 +16,7 @@ never raise false grain-spoilage alerts on broken hardware.
 from __future__ import annotations
 
 import math
+import os
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ class _SensorTelemetryStats:
     fault_count: int = 0
     last_timestamp: str | None = None
     last_fault_code: str | None = None
+    has_probe_channel: bool = False
     recent_valid_temps: deque[float] = field(default_factory=lambda: deque(maxlen=12))
     recent_valid_rhs: deque[float] = field(default_factory=lambda: deque(maxlen=12))
 
@@ -80,7 +82,8 @@ def detect_fault_taxonomy(
     """Evaluate all 6 physical fault modes in priority order."""
     faults: list[str] = []
     status = str(sensor_status or "ok").lower()
-    is_hw = source_mode in HARDWARE_MODES
+    strict_hw = os.getenv("STRICT_HARDWARE_FAULT_DETECTORS", "false").strip().lower() in {"1", "true", "yes"}
+    skip_statistical = (source_mode == "wokwi_esp32") or (source_mode == "esp32_hardware" and not strict_hw)
 
     # 1. DROPOUT/OFFLINE
     if status == "offline" or temp_c is None or rh_pct is None:
@@ -123,25 +126,25 @@ def detect_fault_taxonomy(
     if "OUT_OF_RANGE" in faults:
         return faults
 
-    # 3. FLATLINE (explicit stuck status, or 0-variance across >=5 consecutive non-demo virtual samples)
+    # 3. FLATLINE (explicit stuck status, or 0-variance across >=5 consecutive samples)
     if status == "stuck":
         faults.append("FLATLINE")
-    elif not is_hw and len(recent_valid_temps) >= 4 and len(recent_valid_rhs) >= 4:
+    elif not skip_statistical and len(recent_valid_temps) >= 4 and len(recent_valid_rhs) >= 4:
         win_t = [*list(recent_valid_temps)[-4:], t_val]
         win_h = [*list(recent_valid_rhs)[-4:], h_val]
         if (max(win_t) - min(win_t) <= 1e-4) and (max(win_h) - min(win_h) <= 1e-4):
             faults.append("FLATLINE")
 
     # 4. SPIKE_ANOMALY (impossible single-step rate-of-change jump on continuous non-slider stream)
-    if not is_hw and recent_valid_temps and recent_valid_rhs:
+    if not skip_statistical and recent_valid_temps and recent_valid_rhs:
         if dt_seconds is None or dt_seconds <= 900.0:
             jump_t = abs(t_val - float(recent_valid_temps[-1]))
             jump_h = abs(h_val - float(recent_valid_rhs[-1]))
             if jump_t > 8.0 or jump_h > 25.0:
                 faults.append("SPIKE_ANOMALY")
 
-    # 5. EXCESSIVE_NOISE (high-amplitude alternating sawtooth jitter >= 3.0°C across >= 4 diffs)
-    if not is_hw and len(recent_valid_temps) >= 4:
+    # 5. EXCESSIVE_NOISE (high-amplitude alternating sawtooth jitter >= 2.8°C across >= 4 diffs)
+    if not skip_statistical and len(recent_valid_temps) >= 4:
         seq_t = [*list(recent_valid_temps)[-4:], t_val]
         diffs = [seq_t[i + 1] - seq_t[i] for i in range(len(seq_t) - 1)]
         sign_flips = sum(1 for i in range(len(diffs) - 1) if diffs[i] * diffs[i + 1] < 0)
@@ -150,7 +153,7 @@ def detect_fault_taxonomy(
             faults.append("EXCESSIVE_NOISE")
 
     # 6. CROSS_SENSOR_DRIFT (unphysical >18°C divergence between colocated air sensor & grain probe when peer air agrees)
-    if not is_hw and probe_temp_c is not None and colocated_peer_temp_c is not None:
+    if not skip_statistical and probe_temp_c is not None and colocated_peer_temp_c is not None:
         p_val = float(probe_temp_c)
         if abs(p_val - t_val) > 18.0 and abs(t_val - float(colocated_peer_temp_c)) <= 2.5:
             faults.append("CROSS_SENSOR_DRIFT")
@@ -164,8 +167,9 @@ def detect_fault_taxonomy(
 class SensorReliabilityTracker:
     """In-memory O(1) per-sensor reliability & quarantine tracker safe for <150ms ESP32 ingestion."""
 
-    def __init__(self, *, expected_interval_sec: float = 10.0) -> None:
+    def __init__(self, *, expected_interval_sec: float = 10.0, max_sensors: int = 512) -> None:
         self._expected_interval_sec = expected_interval_sec
+        self._max_sensors = max(16, int(max_sensors))
         self._stats: dict[str, _SensorTelemetryStats] = {}
 
     def record_reading(
@@ -185,6 +189,9 @@ class SensorReliabilityTracker:
     ) -> SensorReliabilityReport:
         st = self._stats.get(sensor_id)
         if st is None:
+            if len(self._stats) >= self._max_sensors:
+                oldest_key = next(iter(self._stats))
+                self._stats.pop(oldest_key, None)
             st = _SensorTelemetryStats(sensor_id=sensor_id, zone_id=zone_id)
             self._stats[sensor_id] = st
 
@@ -210,8 +217,8 @@ class SensorReliabilityTracker:
 
         st.packets_received += 1
         if st.first_seq_id is None or seq_id < st.first_seq_id:
-            # Handle device reboot where seq_id resets cleanly
-            if st.max_seq_id is not None and seq_id < st.max_seq_id and seq_id <= 2:
+            # Handle device reboot where seq_id resets near 1 (even if packets 1-2 dropped)
+            if st.max_seq_id is not None and seq_id < st.max_seq_id and seq_id <= 10:
                 st.first_seq_id = seq_id
                 st.max_seq_id = seq_id
                 st.packets_received = 1
@@ -222,15 +229,16 @@ class SensorReliabilityTracker:
             else:
                 st.first_seq_id = seq_id
         st.max_seq_id = max(st.max_seq_id or seq_id, seq_id)
-        st.last_timestamp = timestamp
 
-        # Completeness over primary environmental channels (temp, rh) + optional probe/gas if non-Upper
-        expected_fields = 2
-        present_fields = int(temp_c is not None) + int(rh_pct is not None)
-        if probe_temp_c is not None or zone_id in ("ZONE-UPPER", "ZONE-MID", "ZONE-LOWER"):
-            if probe_temp_c is not None:
-                expected_fields += 1
-                present_fields += 1
+        # Completeness over primary channels (temp, rh) + probe once a probe channel has been observed
+        if probe_temp_c is not None:
+            st.has_probe_channel = True
+        expected_fields = 3 if st.has_probe_channel else 2
+        present_fields = (
+            int(temp_c is not None)
+            + int(rh_pct is not None)
+            + (int(probe_temp_c is not None) if st.has_probe_channel else 0)
+        )
         st.expected_fields_count += expected_fields
         st.complete_fields_count += present_fields
 
@@ -241,6 +249,7 @@ class SensorReliabilityTracker:
         else:
             st.valid_packets += 1
             st.last_fault_code = None
+            st.last_timestamp = timestamp
             assert temp_c is not None and rh_pct is not None
             st.recent_valid_temps.append(float(temp_c))
             st.recent_valid_rhs.append(float(rh_pct))

@@ -25,9 +25,9 @@ if ENV_PATH.exists():
     load_dotenv(dotenv_path=ENV_PATH, override=False)
 
 ZONES = (
-    ("ZONE-UPPER", "ESP32-NODE-U1", 28.6, 61.5, 435.0),
-    ("ZONE-MID", "ESP32-NODE-M1", 27.9, 63.0, 455.0),
-    ("ZONE-LOWER", "ESP32-NODE-L1", 27.1, 65.0, 470.0),
+    ("ZONE-UPPER", "ESP32-HW-U1", 28.6, 61.5, 435.0),
+    ("ZONE-MID", "ESP32-HW-M1", 27.9, 63.0, 455.0),
+    ("ZONE-LOWER", "ESP32-HW-L1", 27.1, 65.0, 470.0),
 )
 
 
@@ -98,15 +98,20 @@ def main() -> None:
         help="Optional X-Device-API-Key header for /api/device/readings",
     )
     args = parser.parse_args()
+    if args.steps < 1:
+        parser.error("--steps must be >= 1")
+    if args.interval < 0:
+        parser.error("--interval must be >= 0")
 
     headers = {"Content-Type": "application/json"}
     if args.api_key:
         headers["X-Device-API-Key"] = args.api_key
 
-    seq_base = int(time.time()) % 1_000_000
+    # Monotonic epoch offset fitting comfortably in signed 32-bit int without modulo wrap.
+    seq_base = max(1, int(time.time()) - 1_700_000_000)
     print(f"Streaming {args.steps} cycles ({args.scenario}) -> {args.endpoint}")
 
-    with httpx.Client(timeout=10.0) as client:
+    with httpx.Client(timeout=10.0, trust_env=False) as client:
         for step in range(args.steps):
             frames = build_frame(args.scenario, step, seq_base)
             resp = client.post(args.endpoint, json=frames, headers=headers)

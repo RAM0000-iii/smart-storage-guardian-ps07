@@ -79,7 +79,7 @@ class GrainBatch(Base):
     cum_hours_above_safe_rh: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     cum_hours_condensation_risk: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     cum_hours_gas_risk: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    qr_code_payload: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    qr_code_payload: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
 
 
 class SensorReadingRecord(Base):

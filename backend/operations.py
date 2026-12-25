@@ -15,7 +15,7 @@ from datetime import date, datetime, timezone
 from typing import Any, Literal
 from urllib.request import urlopen
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from backend.check_paddy import report as paddy_report
 from backend.models import GrainBatch, SensorReadingRecord as R, StorageZone, Warehouse
 from backend.schemas import ORDERED_ZONES, SensorReadingPayload, parse_utc_timestamp, utc_now_iso
+from backend.security import is_production, require_device_api_key, require_operator_auth
 
 URL = (
     "https://api.open-meteo.com/v1/forecast?"
@@ -115,26 +116,37 @@ def _ingest_fleet_packet(db: Session, data: Packet) -> dict[str, Any]:
     wh = db.get(Warehouse, wid)
     simulated = a.source_mode != "esp32_hardware"
     if wh is None:
-        db.add(
-            Warehouse(
-                warehouse_id=wid,
-                name=wid,
-                district="Unspecified",
-                region_office="Independent",
-                is_simulated=simulated,
-            )
-        )
-        db.flush()
-        for suffix, layer_pos, lbl in _ZONE_LAYER_LABELS:
-            db.add(
-                StorageZone(
-                    zone_id=f"{wid}:{suffix}",
-                    warehouse_id=wid,
-                    layer_position=layer_pos,
-                    label=f"{wid} · {lbl}",
+        try:
+            with db.begin_nested():
+                db.add(
+                    Warehouse(
+                        warehouse_id=wid,
+                        name=wid,
+                        district="Unspecified",
+                        region_office="Independent",
+                        is_simulated=simulated,
+                    )
                 )
-            )
-        db.flush()
+                db.flush()
+                for suffix, layer_pos, lbl in _ZONE_LAYER_LABELS:
+                    db.add(
+                        StorageZone(
+                            zone_id=f"{wid}:{suffix}",
+                            warehouse_id=wid,
+                            layer_position=layer_pos,
+                            label=f"{wid} · {lbl}",
+                        )
+                    )
+                db.flush()
+        except IntegrityError:
+            wh = db.get(Warehouse, wid)
+            if wh is None:
+                raise
+            if wh.is_simulated != simulated:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Use separate station IDs for hardware and simulations",
+                )
     elif wh.is_simulated != simulated:
         raise HTTPException(
             status_code=409,
@@ -169,9 +181,10 @@ def _ingest_fleet_packet(db: Session, data: Packet) -> dict[str, Any]:
     if not is_buffered and abs((parse_utc_timestamp(now) - parse_utc_timestamp(a.timestamp)).total_seconds()) > 90.0:
         raise HTTPException(status_code=422, detail="Send a fresh UTC frame")
 
-    last = db.scalar(select(R.timestamp).where(R.batch_id == bid).order_by(R.id.desc()).limit(1))
-    if last and parse_utc_timestamp(a.timestamp) <= parse_utc_timestamp(last):
-        raise HTTPException(status_code=409, detail="Duplicate or late frame")
+    if not is_buffered:
+        last = db.scalar(select(R.timestamp).where(R.batch_id == bid).order_by(R.id.desc()).limit(1))
+        if last and parse_utc_timestamp(a.timestamp) <= parse_utc_timestamp(last):
+            raise HTTPException(status_code=409, detail="Duplicate or late frame")
 
     for r in data.readings:
         values = r.model_dump()
@@ -193,7 +206,15 @@ def install(app: FastAPI, get_db: Any, overview: Any, detail: Any) -> None:
 
     @app.get("/api/weather/medchal")
     def outdoor(refresh: bool = False) -> dict[str, float]:
-        return weather(bypass_cache=refresh)
+        allow_bypass = False
+        if refresh:
+            if not is_production():
+                allow_bypass = True
+            else:
+                with _weather_lock:
+                    if _weather_cache is None or (time.monotonic() - _weather_cache[0]) >= 10.0:
+                        allow_bypass = True
+        return weather(bypass_cache=allow_bypass)
 
     @app.get("/api/validation/paddy")
     def validation() -> dict[str, Any]:
@@ -201,25 +222,41 @@ def install(app: FastAPI, get_db: Any, overview: Any, detail: Any) -> None:
 
     @app.post("/api/fleet", status_code=201)
     def ingest_fleet(
+        request: Request,
         data: Packet,
         db: Session = Depends(get_db),
         x_device_api_key: str | None = Header(default=None, alias="X-Device-API-Key"),
         x_api_key: str | None = Header(default=None, alias="X-API-Key"),
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> dict[str, Any]:
-        expected = str(getattr(app.state, "device_api_key", "") or "").strip()
-        if expected:
-            provided = x_device_api_key or x_api_key
-            if not provided and authorization and authorization.lower().startswith("bearer "):
-                provided = authorization[7:].strip()
-            if provided != expected:
-                raise HTTPException(status_code=401, detail="Device key required")
+        require_device_api_key(
+            request,
+            app,
+            x_device_api_key=x_device_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
         return _ingest_fleet_packet(db, data)
 
     @app.post("/api/fleet/demo", status_code=201)
-    def trigger_fleet_demo_frames(db: Session = Depends(get_db)) -> dict[str, Any]:
-        """Dedicated unauthenticated UI demo trigger strictly for simulated `WH-PILOT-A` & `WH-PILOT-B`."""
+    def trigger_fleet_demo_frames(
+        request: Request,
+        db: Session = Depends(get_db),
+        x_admin_api_key: str | None = Header(default=None, alias="X-Admin-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        """Demo trigger strictly for simulated `WH-PILOT-A` & `WH-PILOT-B` (loopback dev or admin key)."""
+        require_operator_auth(
+            request,
+            app,
+            demo_route=True,
+            x_admin_api_key=x_admin_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
         base_now = datetime.now(timezone.utc).replace(microsecond=0)
+        demo_start = min(date(2026, 1, 1), base_now.date())
         created: list[dict[str, Any]] = []
         for idx, wid in enumerate(("WH-PILOT-A", "WH-PILOT-B")):
             bid = f"{wid}:DEMO"
@@ -227,6 +264,8 @@ def install(app: FastAPI, get_db: Any, overview: Any, detail: Any) -> None:
             last_ts = db.scalar(select(R.timestamp).where(R.batch_id == bid).order_by(R.id.desc()).limit(1))
             last_seq = db.scalar(select(func.max(R.seq_id)).where(R.batch_id == bid)) or 0
             base_seq = max(int(time.time() * 1000) % 1_000_000_000, int(last_seq) + 1)
+            jitter = ((base_seq % 7) - 3) * 0.15
+            rh_jitter = ((base_seq % 5) - 2) * 0.3
             frame_dt = base_now
             if last_ts:
                 last_dt = parse_utc_timestamp(last_ts)
@@ -243,20 +282,24 @@ def install(app: FastAPI, get_db: Any, overview: Any, detail: Any) -> None:
                     seq_id=base_seq + i,
                     timestamp=frame_iso,
                     source_mode="virtual_silo",
-                    temperature_c=38.0 if (idx == 1 and i == 1) else float(27 + i),
-                    humidity_pct=76.0 if idx == 1 else 62.0,
-                    grain_probe_temp_c=39.2 if (idx == 1 and i == 1) else float(27.4 + i),
-                    gas_proxy_ppm=750.0 if idx == 1 else 445.0,
+                    temperature_c=round((38.0 if (idx == 1 and i == 1) else float(27 + i)) + jitter, 2),
+                    humidity_pct=round((76.0 if idx == 1 else 62.0) + rh_jitter, 2),
+                    grain_probe_temp_c=round((39.2 if (idx == 1 and i == 1) else float(27.4 + i)) + jitter, 2),
+                    gas_proxy_ppm=round((750.0 if idx == 1 else 445.0) + (base_seq % 9) * 2.0, 1),
                     sensor_status="ok",
                 )
                 for i, z in enumerate(("UPPER", "MID", "LOWER"))
             ]
-            pkt = Packet(grain="paddy", start=date(2026, 1, 1), tonnes=180.0, readings=readings)
+            pkt = Packet(grain="paddy", start=demo_start, tonnes=180.0, readings=readings)
             created.append(_ingest_fleet_packet(db, pkt))
         return {"accepted": sum(c["accepted"] for c in created), "batches": created}
 
     @app.get("/api/fleet")
-    def list_fleet(info: Any = Depends(overview), db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    def list_fleet(
+        limit: int = Query(default=50, ge=1, le=200),
+        info: Any = Depends(overview),
+        db: Session = Depends(get_db),
+    ) -> list[dict[str, Any]]:
         def _summarize(w: str, b: str, zones: list[Any]) -> dict[str, Any]:
             return {
                 "warehouse": w,
@@ -279,7 +322,12 @@ def install(app: FastAPI, get_db: Any, overview: Any, detail: Any) -> None:
             }
 
         result = [_summarize(info.warehouse_id, info.batch_id, info.zones)]
-        for b in db.scalars(select(GrainBatch).where(GrainBatch.batch_id.like("WH-%:%"))):
+        for b in db.scalars(
+            select(GrainBatch)
+            .where(GrainBatch.batch_id.like("WH-%:%"))
+            .order_by(GrainBatch.batch_id)
+            .limit(limit)
+        ):
             d = detail(batch_id=b.batch_id, db=db)
             result.append(_summarize(d.warehouse_id, d.batch_id, d.latest_zones))
         return result

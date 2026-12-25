@@ -12,7 +12,10 @@
   let busy = false;
   let lastForwardedAt = 0;
   let bridgeEnabled = true;
+  let scanTimer = null;
 
+  const existingPill = document.getElementById('ssg-wokwi-bridge-pill');
+  if (existingPill) existingPill.remove();
   const pill = document.createElement('div');
   pill.id = 'ssg-wokwi-bridge-pill';
   pill.style.cssText = [
@@ -95,22 +98,28 @@
     return zones.size === 3;
   }
 
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.type === 'SSG_CLEAR_SEEN') {
+      seenKeys.clear();
+      seenOrder.length = 0;
+      setPill('Counters reset — listening…', 'idle');
+    }
+  });
+
   function readSerialBuffer() {
     const xtermRows = document.querySelector('.xterm-rows');
     if (xtermRows && xtermRows.children && xtermRows.children.length > 0) {
-      // Join terminal row divs cleanly without inserting mid-token newlines on wrapped 80-col rows
       const joined = Array.from(xtermRows.children, (el) => (el.textContent || '').replace(/\u200b/g, '').trimEnd()).join('');
       if (joined.length > 0) return joined.slice(-64000);
     }
     const serialPre = document.querySelector('[class*="serial"] pre, .serial-monitor, .xterm');
-    const raw = serialPre ? serialPre.textContent : document.body.innerText;
-    return String(raw || '').slice(-64000);
+    if (!serialPre) return '';
+    return String(serialPre.textContent || '').slice(-64000);
   }
 
   function extractLatestFrame(bufferText) {
     if (!bufferText || !bufferText.includes('"ZONE-UPPER"')) return null;
 
-    // Strategy 1: Scan balanced [...] candidates starting with [{" from newest to oldest
     const starts = [];
     let idx = bufferText.indexOf('[{"');
     while (idx !== -1) {
@@ -120,13 +129,12 @@
 
     for (let s = starts.length - 1; s >= 0; s--) {
       const start = starts[s];
-      const slice = bufferText.slice(start, start + 2600);
       let depth = 0;
       let inStr = false;
       let esc = false;
       let endPos = -1;
-      for (let i = 0; i < slice.length; i++) {
-        const ch = slice[i];
+      for (let i = start; i < bufferText.length; i++) {
+        const ch = bufferText[i];
         if (inStr) {
           if (esc) esc = false;
           else if (ch === '\\') esc = true;
@@ -144,17 +152,12 @@
         }
       }
       if (endPos === -1) continue;
-      const candidate = slice.slice(0, endPos + 1);
-      for (const attempt of [
-        candidate.replace(/[\r\n\u200b]+/g, ''),
-        candidate.replace(/[\s\u200b\u00a0]+/g, '')
-      ]) {
-        try {
-          const parsed = JSON.parse(attempt);
-          if (isValidThreeZoneFrame(parsed)) return parsed;
-        } catch {
-          // Try next candidate or whitespace-repaired xterm wrap form
-        }
+      const candidate = bufferText.slice(start, endPos + 1).replace(/[\r\n\u200b]+/g, '');
+      try {
+        const parsed = JSON.parse(candidate);
+        if (isValidThreeZoneFrame(parsed)) return parsed;
+      } catch {
+        // Skip incomplete or malformed candidate
       }
     }
     return null;
@@ -196,6 +199,7 @@
         }
       })
       .catch(() => {
+        if (scanTimer) { clearInterval(scanTimer); scanTimer = null; }
         setPill('Extension reloaded — refresh Wokwi tab', 'warn');
       })
       .finally(() => {
@@ -203,5 +207,5 @@
       });
   }
 
-  setInterval(scanSerial, 900);
+  scanTimer = setInterval(scanSerial, 900);
 })();

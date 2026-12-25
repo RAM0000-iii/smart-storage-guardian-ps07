@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import math
 import re
 from datetime import datetime, timezone
@@ -33,7 +34,7 @@ ScenarioCommand = Literal[
 ORDERED_ZONES: tuple[ZoneId, ...] = ("ZONE-UPPER", "ZONE-MID", "ZONE-LOWER")
 MAX_PHOTO_DATA_URL_BYTES = 2 * 1024 * 1024  # 2 MB cap
 _SAFE_PHOTO_DATA_URL_RE = re.compile(
-    r"^data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]+$",
+    r"^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$",
     re.IGNORECASE,
 )
 
@@ -122,6 +123,8 @@ class SensorReadingPayload(BaseModel):
             return None
         if isinstance(value, bool):
             raise ValueError("Numeric sensor field cannot be boolean.")
+        if isinstance(value, str) and value.strip().lower() in {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}:
+            raise ValueError("Non-finite numeric sensor value is not allowed.")
         if isinstance(value, (int, float)) and (math.isnan(value) or math.isinf(value)):
             return None
         return value
@@ -145,6 +148,17 @@ class SensorReadingPayload(BaseModel):
             if not (0.0 < self.grain_moisture_measured <= 50.0):
                 raise ValueError("Calibrated grain_moisture_measured must be within (0, 50]%.")
 
+        for field_name in ("moisture_mid", "moisture_lower"):
+            m_val = getattr(self, field_name)
+            if m_val is not None:
+                if self.source_mode in ("virtual_silo", "wokwi_esp32"):
+                    raise ValueError(
+                        f"Scientific honesty violation: {field_name} must be null "
+                        f"when source_mode is '{self.source_mode}'."
+                    )
+                if not (0.0 < m_val <= 50.0):
+                    raise ValueError(f"Calibrated {field_name} must be within (0, 50]%.")
+
         if self.sensor_status == "offline":
             if self.source_mode == "esp32_hardware":
                 # Hardware nodes may share ADC/1-Wire pins across zones when one DHT22 goes offline;
@@ -153,13 +167,22 @@ class SensorReadingPayload(BaseModel):
                 self.humidity_pct = None
                 self.grain_probe_temp_c = None
                 self.gas_proxy_ppm = None
+                self.moisture_mid = None
+                self.moisture_lower = None
+                self.mq135_raw = None
+                self.mq135_ppm = None
             elif (
                 self.temperature_c is not None
                 or self.humidity_pct is not None
+                or self.grain_probe_temp_c is not None
                 or self.gas_proxy_ppm is not None
+                or self.moisture_mid is not None
+                or self.moisture_lower is not None
+                or self.mq135_raw is not None
+                or self.mq135_ppm is not None
             ):
                 raise ValueError(
-                    "Offline sensors must emit null for temperature_c, humidity_pct, and gas_proxy_ppm."
+                    "Offline sensors must emit null for temperature, humidity, probe, moisture, and gas fields."
                 )
         return self
 
@@ -316,6 +339,8 @@ class BatchReadingIngestResponse(BaseModel):
     accepted: int
     duplicates_skipped: int
     alerts_created: int
+    suppressed_by_hardware_lease: bool = False
+    suppressed_by_demo_override: bool = False
     results: list[IngestedItemSummary]
 
 
@@ -381,6 +406,11 @@ class InspectionCreate(BaseModel):
             raise ValueError(
                 "photo_data_url must be a valid base64 data:image/(png|jpeg|webp) URI."
             )
+        b64_part = cleaned.split(",", 1)[1]
+        try:
+            base64.b64decode(b64_part, validate=True)
+        except Exception as exc:
+            raise ValueError("photo_data_url contains invalid base64 data.") from exc
         return cleaned
 
 

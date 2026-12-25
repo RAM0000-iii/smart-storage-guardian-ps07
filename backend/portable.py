@@ -25,16 +25,22 @@ class Forest:
 
     def predict_proba(self, X: Any) -> np.ndarray:
         out: list[list[float]] = []
-        n_trees = max(1, len(self.trees))
+        if not self.trees:
+            return np.zeros((len(X), 2), dtype=np.float64)
+        n_trees = len(self.trees)
         for x in np.asarray(X, dtype=np.float32).tolist():
             total = 0.0
             for tree in self.trees:
                 node = tree[0]
                 while int(node[0]) >= 0:
-                    branch = int(x[int(node[2])] > float(node[3]))
+                    feat_val = float(x[int(node[2])])
+                    if not math.isfinite(feat_val):
+                        branch = 0
+                    else:
+                        branch = int(feat_val > float(node[3]))
                     node = tree[int(node[branch])]
                 total += float(node[4])
-            p = total / n_trees
+            p = max(0.0, min(1.0, total / n_trees))
             out.append([1.0 - p, p])
         return np.array(out, dtype=np.float64)
 
@@ -54,8 +60,11 @@ class Forest:
                 fi = int(f)
                 tf = float(t)
                 wf = float(w)
+                if wf <= 0.0:
+                    visit(tree, li, path)
+                    return
                 a, b = path.get(fi, (1.0, 1.0))
-                target_child = li if vec[fi] <= tf else ri
+                target_child = li if (not math.isfinite(float(vec[fi])) or vec[fi] <= tf) else ri
                 for child in (li, ri):
                     cw = float(tree[child][5])
                     visit(tree, child, {**path, fi: (a * cw / wf, b * (1.0 if child == target_child else 0.0))})
@@ -94,7 +103,11 @@ def export_sklearn_forest(rf_model: Any, output_path: Path | str) -> Path:
             thresh = float(t.threshold[idx])
             counts = t.value[idx][0]
             total = float(np.sum(counts)) or 1.0
-            prob_pos = float(counts[1] / total) if len(counts) > 1 else 0.0
+            if len(counts) > 1:
+                prob_pos = float(counts[1] / total)
+            else:
+                sole_cls = int(rf_model.classes_[0]) if hasattr(rf_model, "classes_") and len(rf_model.classes_) else 0
+                prob_pos = 1.0 if sole_cls == 1 else 0.0
             weight = float(t.weighted_n_node_samples[idx])
             nodes.append([left, right, feat, thresh, prob_pos, weight])
         trees_out.append(nodes)

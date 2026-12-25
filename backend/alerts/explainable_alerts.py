@@ -94,6 +94,7 @@ def build_explainable_alert_metadata(
     z_te = _ZONE_TE.get(zone_id, zone_id)
     base_t = 28.2 if grain_type == "paddy" else 27.5
     base_mc = 12.8 if grain_type == "paddy" else 12.2
+    base_gas = 455.0 if grain_type == "paddy" else 445.0
     safe_mc = 14.0 if grain_type == "paddy" else 14.5
 
     drift_flags = (
@@ -146,14 +147,23 @@ def build_explainable_alert_metadata(
         act_te = "ESP32 సెన్సార్ వైరింగ్, కనెక్టర్ మరియు పవర్‌ను తనిఖీ చేసి, ధాన్యం బస్తాలను మాన్యువల్‌గా పరిశీలించండి."
         return ExplainableAlertMetadata(rc, exp_en, exp_te, evidence, act_en, act_te)
 
-    t_v = float(temp_c or base_t)
-    rh_v = float(rh_pct or 62.0)
-    mc_v = float(moisture_pct or base_mc)
-    gas_v = float(gas_ppm or 450.0)
+    t_v = float(temp_c) if temp_c is not None else base_t
+    rh_v = float(rh_pct) if rh_pct is not None else 62.0
+    mc_v = float(moisture_pct) if moisture_pct is not None else base_mc
+    gas_v = float(gas_ppm) if gas_ppm is not None else base_gas
     td_v = float(dew_point_c if dew_point_c is not None else (t_v - 7.0))
     sp_v = float(condensation_margin_c if condensation_margin_c is not None else (t_v - td_v))
 
-    # 2. Critical / High Dew-Point Condensation
+    # 2. Extreme thermal critical threshold takes priority over secondary pest/condensation notes
+    if risk_level == "CRITICAL" and t_v >= 45.0:
+        rc = "THERMAL_CRITICAL_THRESHOLD"
+        exp_en = f"Critical thermal condition in {z_en}: T={t_v:.1f}°C (baseline {base_t:.1f}°C), RH={rh_v:.1f}%."
+        exp_te = f"{z_te} లో తీవ్ర ఉష్ణోగ్రత ప్రమాదం: T={t_v:.1f}°C (సాధారణం {base_t:.1f}°C), RH={rh_v:.1f}%."
+        act_en = "Activate emergency exhaust cooling immediately and inspect stacks for heat damage."
+        act_te = "వెంటనే అత్యవసర ఎగ్జాస్ట్ కూలింగ్ ఆన్ చేసి బస్తాలను తనిఖీ చేయండి."
+        return ExplainableAlertMetadata(rc, exp_en, exp_te, evidence, act_en, act_te)
+
+    # 3. Critical / High Dew-Point Condensation
     if condensation_tier == "CRITICAL" or sp_v < 1.0:
         rc = "CONDENSATION_DEWPOINT_CRITICAL"
         exp_en = (
@@ -168,18 +178,18 @@ def build_explainable_alert_metadata(
         act_te = "బయట గాలి పొడిగా ఉన్నప్పుడు వెంటనే ఎగ్జాస్ట్ వెంటిలేషన్ ఆన్ చేసి, పై బస్తాల తేమను తనిఖీ చేయండి."
         return ExplainableAlertMetadata(rc, exp_en, exp_te, evidence, act_en, act_te)
 
-    # 3. Coupled Insect / Pest Anomaly
+    # 4. Coupled Insect / Pest Anomaly
     if "INSECT_METABOLIC_SURGE" in indicator_flags or (
         (pest_risk_score or 0.0) >= 65.0 and gas_v >= 750.0 and delta_spatial_c >= 2.8
     ):
         rc = "PEST_COUPLED_ANOMALY"
         exp_en = (
             f"Coupled insect-activity signature in {z_en}: spatial thermal delta +{delta_spatial_c:.1f}°C above silo median "
-            f"with MQ135 gas proxy at {gas_v:.0f} ppm (baseline ~455 ppm, pest risk {(pest_risk_score or 0.0):.0f}/100)."
+            f"with MQ135 gas proxy at {gas_v:.0f} ppm (baseline ~{base_gas:.0f} ppm, pest risk {(pest_risk_score or 0.0):.0f}/100)."
         )
         exp_te = (
             f"{z_te} లో పురుగుల శ్వాసక్రియ సంకేతం: ఇతర బేల కంటే +{delta_spatial_c:.1f}°C అధిక వేడి మరియు "
-            f"MQ135 గ్యాస్ {gas_v:.0f} ppm (సాధారణం ~455 ppm, పురుగుల ప్రమాద స్కోరు {(pest_risk_score or 0.0):.0f}/100)."
+            f"MQ135 గ్యాస్ {gas_v:.0f} ppm (సాధారణం ~{base_gas:.0f} ppm, పురుగుల ప్రమాద స్కోరు {(pest_risk_score or 0.0):.0f}/100)."
         )
         act_en = "Draw spear samples from warm core sacks to check for insect activity and aerate the localized pocket."
         act_te = "వేడిగా ఉన్న మధ్య బస్తాల నుండి నమూనాలు తీసి పురుగుల ఉనికిని తనిఖీ చేసి, గాలి ప్రసరణ కల్పించండి."
@@ -211,7 +221,7 @@ def build_explainable_alert_metadata(
         )
         exp_te = (
             f"{z_te} లో అధిక తేమ ప్రభావం: ధాన్యం తేమ/EMC {mc_v:.1f}% (సురక్షిత పరిమితి <={safe_mc:.1f}%), "
-            f"గాలి తేమ {rh_v:.1f}%, చెడిపోయే ప్రమాద స్కోరు {(spoilage_risk_score or 0.0):.0f}/100."
+            f"గాలి తేమ {rh_v:.1f}%, చెడిపోయే ప్రమాద స్కోరు {(spoilage_risk_score or 0.0):.0f}/100 ({exposure_degree_hours:.1f} °C·h)."
         )
         act_en = "Schedule immediate dry-hour aeration, inspect dunnage/tarpaulins for dampness, and draw moisture samples."
         act_te = "వెంటనే పొడి గాలి ప్రసరణ ఏర్పాటు చేసి, కింది బస్తాల తేమను తనిఖీ చేసి నమూనా పరీక్షకు పంపండి."

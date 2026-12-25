@@ -60,7 +60,7 @@ class ExposureSnapshot:
 
 @dataclass(slots=True)
 class BatchExposureState:
-    """In-memory trapezoidal / step-hold exposure accumulator per batch across zones."""
+    """In-memory per-zone trapezoidal exposure accumulator aggregated without 3x multi-zone inflation."""
 
     safe_temp_limit_c: float = 30.0
     safe_moisture_limit_pct: float = 14.0
@@ -74,9 +74,31 @@ class BatchExposureState:
     hours_in_condensation_risk: float = 0.0
     hours_in_gas_risk: float = 0.0
 
+    # Per-zone accumulators prevent triple-counting when 3 zones report simultaneously.
+    # `_initial_totals` preserves DB-loaded baseline across restarts without copying live sibling totals.
+    _initial_totals: tuple[float, float, float, float, float] = field(init=False, repr=False)
+    zone_exposure: dict[str, list[float]] = field(default_factory=dict)
     last_valid_by_zone: dict[str, tuple[datetime, float, float, float | None, float | None]] = field(
         default_factory=dict
     )
+
+    def __post_init__(self) -> None:
+        self._initial_totals = (
+            float(self.degree_hours_above_safe_temp),
+            float(self.hours_above_safe_moisture),
+            float(self.hours_above_safe_rh),
+            float(self.hours_in_condensation_risk),
+            float(self.hours_in_gas_risk),
+        )
+
+    def _recompute_batch_totals(self) -> None:
+        if not self.zone_exposure:
+            return
+        self.degree_hours_above_safe_temp = max(v[0] for v in self.zone_exposure.values())
+        self.hours_above_safe_moisture = max(v[1] for v in self.zone_exposure.values())
+        self.hours_above_safe_rh = max(v[2] for v in self.zone_exposure.values())
+        self.hours_in_condensation_risk = max(v[3] for v in self.zone_exposure.values())
+        self.hours_in_gas_risk = max(v[4] for v in self.zone_exposure.values())
 
     def snapshot(self) -> ExposureSnapshot:
         return ExposureSnapshot(
@@ -121,10 +143,12 @@ def integrate_reading_exposure(
     moisture_pct: float | None = None,
     gas_ppm: float | None = None,
     is_quarantined: bool = False,
-    max_step_hours: float = 4.0,
+    max_step_hours: float = 1.5,
 ) -> ExposureSnapshot:
     """Integrate incremental exposure over `[t_prev, t_curr]` for valid non-quarantined readings."""
     if is_quarantined or temp_c is None or rh_pct is None:
+        # Clear anchor so post-outage recovery doesn't integrate unmeasured downtime.
+        state.last_valid_by_zone.pop(zone_id, None)
         return state.snapshot()
 
     try:
@@ -144,26 +168,41 @@ def integrate_reading_exposure(
     g_val = float(gas_ppm) if (gas_ppm is not None and math.isfinite(float(gas_ppm))) else None
 
     prev = state.last_valid_by_zone.get(zone_id)
-    state.last_valid_by_zone[zone_id] = (curr_dt, t_val, h_val, m_val, g_val)
-
     if prev is None:
+        state.last_valid_by_zone[zone_id] = (curr_dt, t_val, h_val, m_val, g_val)
         return state.snapshot()
 
     prev_dt, prev_t, prev_h, prev_m, prev_g = prev
     dt_hours = (curr_dt - prev_dt).total_seconds() / 3600.0
     if dt_hours <= 0.0:
+        # Ignore out-of-order / replayed timestamps without overwriting the newer anchor.
         return state.snapshot()
 
-    # Cap large telemetry gaps so multi-day offline periods don't extrapolate unbounded stress
-    eff_hours = min(dt_hours, max_step_hours)
+    state.last_valid_by_zone[zone_id] = (curr_dt, t_val, h_val, m_val, g_val)
+
+    # Skip integration across large telemetry gaps so outages never fabricate phantom exposure.
+    if dt_hours > max_step_hours:
+        return state.snapshot()
+
+    z_acc = state.zone_exposure.get(zone_id)
+    if z_acc is None:
+        z_acc = list(state._initial_totals)
+        state.zone_exposure[zone_id] = z_acc
+
+    # Exact piecewise-linear degree-hours above safe temperature limit.
+    exc0 = prev_t - state.safe_temp_limit_c
+    exc1 = t_val - state.safe_temp_limit_c
+    if exc0 > 0.0 and exc1 > 0.0:
+        z_acc[0] += 0.5 * (exc0 + exc1) * dt_hours
+    elif exc0 > 0.0 and exc1 <= 0.0:
+        frac = exc0 / (exc0 - exc1)
+        z_acc[0] += 0.5 * exc0 * dt_hours * frac
+    elif exc0 <= 0.0 and exc1 > 0.0:
+        frac = exc1 / (exc1 - exc0)
+        z_acc[0] += 0.5 * exc1 * dt_hours * frac
 
     mean_t = 0.5 * (prev_t + t_val)
     mean_h = 0.5 * (prev_h + h_val)
-    if mean_t > state.safe_temp_limit_c:
-        state.degree_hours_above_safe_temp += (mean_t - state.safe_temp_limit_c) * eff_hours
-
-    if mean_h > state.safe_rh_limit_pct:
-        state.hours_above_safe_rh += eff_hours
 
     eff_moist: float | None = None
     if m_val is not None and prev_m is not None:
@@ -171,11 +210,14 @@ def integrate_reading_exposure(
     elif m_val is not None:
         eff_moist = m_val
     if eff_moist is not None and eff_moist > state.safe_moisture_limit_pct:
-        state.hours_above_safe_moisture += eff_hours
+        z_acc[1] += dt_hours
+
+    if mean_h > state.safe_rh_limit_pct:
+        z_acc[2] += dt_hours
 
     spread_c = mean_t - _magnus_dew_point_c(mean_t, mean_h)
     if spread_c < state.condensation_spread_limit_c:
-        state.hours_in_condensation_risk += eff_hours
+        z_acc[3] += dt_hours
 
     eff_gas: float | None = None
     if g_val is not None and prev_g is not None:
@@ -183,6 +225,7 @@ def integrate_reading_exposure(
     elif g_val is not None:
         eff_gas = g_val
     if eff_gas is not None and eff_gas >= state.gas_risk_limit_ppm:
-        state.hours_in_gas_risk += eff_hours
+        z_acc[4] += dt_hours
 
+    state._recompute_batch_totals()
     return state.snapshot()

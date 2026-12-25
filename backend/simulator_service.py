@@ -197,10 +197,12 @@ class ScenarioSimulatorManager:
         session_factory: sessionmaker[Session],
         ws_manager: ConnectionManager,
         ingest_callback: IngestBatchCallback,
+        on_finish: Callable[[], None] | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._ws_manager = ws_manager
         self._ingest_callback = ingest_callback
+        self._on_finish = on_finish
         self._lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._scenario: str | None = None
@@ -264,12 +266,12 @@ class ScenarioSimulatorManager:
                 await self._task
             except asyncio.CancelledError:
                 pass
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Ignoring prior scenario task error during cancel: %s", type(exc).__name__)
         self._task = None
 
     def _load_starting_state(self, steps: int, step_seconds: int) -> tuple[dict[str, int], datetime]:
-        """Fetch monotonic `MAX(seq_id)` per sensor and UTC start timestamp capped so steps never exceed `now_utc`."""
+        """Fetch monotonic `MAX(seq_id)` per sensor for PRIMARY_BATCH_ID and non-rewinding UTC start timestamp."""
         seq_map: dict[str, int] = {}
         now_utc = datetime.now(timezone.utc).replace(microsecond=0)
         latest_safe_start = now_utc - timedelta(seconds=max(0, (steps - 1) * step_seconds))
@@ -284,14 +286,22 @@ class ScenarioSimulatorManager:
             for sensor_id, max_seq in rows:
                 seq_map[str(sensor_id)] = int(max_seq or 0)
 
-            max_ts_str = db.execute(select(func.max(SensorReadingRecord.timestamp))).scalar_one_or_none()
+            max_ts_str = db.execute(
+                select(func.max(SensorReadingRecord.timestamp)).where(
+                    SensorReadingRecord.batch_id == PRIMARY_BATCH_ID,
+                    SensorReadingRecord.source_mode == "virtual_silo",
+                )
+            ).scalar_one_or_none()
 
         if max_ts_str:
             try:
                 latest_dt = parse_utc_timestamp(str(max_ts_str))
-                next_dt = min(latest_dt + timedelta(seconds=step_seconds), latest_safe_start)
-                if next_dt > default_start:
-                    return seq_map, next_dt
+                # Always advance strictly forward past the previous virtual run's last timestamp
+                # so Run 2 is never hidden behind Run 1 in timestamp DESC queries.
+                next_dt = latest_dt + timedelta(seconds=step_seconds)
+                if next_dt > now_utc:
+                    return seq_map, now_utc
+                return seq_map, max(next_dt, min(default_start, latest_safe_start))
             except ValueError:
                 pass
 
@@ -429,6 +439,9 @@ class ScenarioSimulatorManager:
                 self._offline_queue_depth = 0
 
             self._lease_overridden = False
+            self._scenario = None
+            if self._on_finish is not None:
+                self._on_finish()
             self._last_message = f"Completed scenario '{scenario}' ({steps}/{steps} steps)."
             await self._ws_manager.broadcast_event(
                 "scenario_status",
@@ -448,6 +461,10 @@ class ScenarioSimulatorManager:
             raise
         except Exception:  # pragma: no cover - defensive runtime guard
             logger.exception("Background scenario '%s' halted on internal error", scenario)
+            self._lease_overridden = False
+            self._scenario = None
+            if self._on_finish is not None:
+                self._on_finish()
             self._last_message = (
                 f"Scenario '{scenario}' paused due to an internal telemetry error. Check server logs."
             )
@@ -460,6 +477,8 @@ class ScenarioSimulatorManager:
                     "total_steps": steps,
                     "speed_sec": speed_sec,
                     "offline_queue_depth": self._offline_queue_depth,
+                    "lease_overridden": False,
+                    "suppressed_by_hardware_lease": False,
                     "message": self._last_message,
                 },
             )

@@ -12,7 +12,9 @@
  */
 
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <DHTesp.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
@@ -23,8 +25,11 @@
 
 const char* WIFI_SSID      = "YOUR_GODOWN_WIFI";
 const char* WIFI_PASSWORD  = "YOUR_WIFI_PASSWORD";
-const char* API_ENDPOINT   = "http://192.168.1.50:8000/api/device/readings";
+// Use https:// with your pinned root CA PEM in production so DEVICE_API_KEY is encrypted.
+const char* API_ENDPOINT   = "https://your-server.example.com/api/device/readings";
 const char* DEVICE_API_KEY = "YOUR_DEVICE_API_KEY";
+// Replace with your server/tunnel CA certificate (e.g., ISRG Root X1 for Cloudflare/Render).
+const char* ROOT_CA_PEM    = "";
 const char* WAREHOUSE_ID   = "TS-DEMO-01";
 const char* BATCH_ID       = "PADDY-2026-01";
 
@@ -48,11 +53,30 @@ DHTesp dhtUpper;
 DHTesp dhtMid;
 OneWire oneWire(PIN_PROBE_1W);
 DallasTemperature grainProbes(&oneWire);
+Preferences prefs;
 
 uint32_t seqCounter = 1;
 unsigned long bootMs = 0;
 int mqRing[5] = {0};
 size_t mqIdx = 0, mqCount = 0;
+bool firstProbeRead = true;
+
+// Replace with your physical probes' 64-bit 1-Wire ROM addresses after running a scanner sketch.
+const bool USE_FIXED_ROM_ADDRESSES = false;
+DeviceAddress ADDR_UPPER = {0};
+DeviceAddress ADDR_MID   = {0};
+DeviceAddress ADDR_LOWER = {0};
+
+// Standard 5V MQ-135 heater + 10k/20k voltage divider (20k/(10k+20k) = 0.667) protects 3.3V ESP32 ADC1.
+const float MQ135_VCC_VOLTS     = 5.0f;
+const float MQ135_DIVIDER_RATIO = 0.667f;
+
+float readSafeProbeC(size_t idx, DeviceAddress addr) {
+  float val = USE_FIXED_ROM_ADDRESSES ? grainProbes.getTempC(addr) : grainProbes.getTempCByIndex(idx);
+  if (val <= -50.0f || val > 85.0f) return NAN;
+  if (firstProbeRead && fabsf(val - 85.0f) < 0.01f) return NAN;  // DS18B20 power-on reset sentinel
+  return val;
+}
 
 float calibrateMoisturePct(int rawAdc) {
   if (rawAdc <= 80 || rawAdc >= 4050) return NAN;
@@ -70,14 +94,16 @@ float calibrateMq135Ppm(int rawAdc, float tempC, float rhPct) {
   long sum = 0;
   for (size_t i = 0; i < mqCount; ++i) sum += mqRing[i];
   float filt = static_cast<float>(sum) / static_cast<float>(mqCount);
-  float vOut = (filt / 4095.0f) * 3.3f;
-  if (vOut <= 0.01f || vOut >= 3.29f) return NAN;
-  float rs = 10.0f * ((3.3f - vOut) / vOut);
-  float t = isnan(tempC) ? 25.0f : constrain(tempC, -10.0f, 60.0f);
+  float vAdc = (filt / 4095.0f) * 3.3f;
+  float vSensor = vAdc / MQ135_DIVIDER_RATIO;
+  if (vSensor <= 0.01f || vSensor >= (MQ135_VCC_VOLTS - 0.01f)) return NAN;
+  float rs = 10.0f * ((MQ135_VCC_VOLTS - vSensor) / vSensor);
+  float t = isnan(tempC) ? 25.0f : constrain(tempC, -10.0f, 38.8f);
   float h = isnan(rhPct) ? 60.0f : constrain(rhPct, 10.0f, 98.0f);
   float corr = constrain(0.00035f * t * t - 0.02718f * t + 1.39538f - (h - 33.0f) * 0.0018f, 0.55f, 1.65f);
   float ratio = max(0.08f, (rs / corr) / 76.63f);
-  float ppm = constrain(400.0f + 116.6020682f * powf(ratio, -2.769034857f), 350.0f, 9999.0f);
+  // GeorgK power-law yields absolute ppm (do not add +400 ppm baseline twice).
+  float ppm = constrain(116.6020682f * powf(ratio, -2.769034857f), 350.0f, 9999.0f);
   return roundf(ppm * 10.0f) / 10.0f;
 }
 
@@ -145,13 +171,17 @@ void appendZoneFrame(
       obj["mq135_ppm"]     = nullptr;
     }
     float zMoist = (zoneIdx == 1) ? moistMid : ((zoneIdx == 2) ? moistLower : NAN);
-    obj["grain_moisture_measured"] = !isnan(zMoist) ? zMoist : nullptr;
+    if (!isnan(zMoist)) {
+      obj["grain_moisture_measured"] = zMoist;
+    } else {
+      obj["grain_moisture_measured"] = nullptr;
+    }
     obj["sensor_status"] = (tempC < -20.0f || tempC > 85.0f || rhPct < 0.0f || rhPct > 100.0f) ? "implausible" : "ok";
+    if (mqRaw > 15 && mqRaw < 4085) obj["mq135_raw"] = mqRaw;
+    if (zoneIdx == 1 && !isnan(moistMid)) obj["moisture_mid"] = moistMid;
+    if (zoneIdx == 2 && !isnan(moistLower)) obj["moisture_lower"] = moistLower;
   }
 
-  if (mqRaw > 15 && mqRaw < 4085) obj["mq135_raw"] = mqRaw;
-  if (!isnan(moistMid)) obj["moisture_mid"] = moistMid;
-  if (!isnan(moistLower)) obj["moisture_lower"] = moistLower;
   JsonObject health = obj["sensor_health"].to<JsonObject>();
   health["mq135_warming_up"] = warmingUp;
   health["mq135_dout"] = digitalRead(PIN_MQ135_DOUT);
@@ -166,13 +196,25 @@ void setup() {
   grainProbes.begin();
   Wire.begin(PIN_OLED_SDA, PIN_OLED_SCL);
 
+  // Reserve a monotonic boot block of +1000 seq IDs in NVS (1 flash write per reboot, zero wear-out).
+  prefs.begin("ssg_node", false);
+  uint32_t reservedBase = prefs.getULong("seq_base", 0);
+  seqCounter = reservedBase + 1;
+  prefs.putULong("seq_base", reservedBase + 1000UL);
+  prefs.end();
+
   int outPins[] = {PIN_LED_UPPER, PIN_LED_MID, PIN_LED_LOWER, PIN_BUZZER, PIN_EXHAUST_RELAY};
   for (int p : outPins) pinMode(p, OUTPUT);
   pinMode(PIN_MQ135_DOUT, INPUT);
 
+  // Non-blocking Wi-Fi startup so local alarm logic still runs during network outages.
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print("."); }
-  Serial.println("\nWiFi connected.");
+  unsigned long wifiStart = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - wifiStart) < 10000UL) {
+    delay(300);
+    Serial.print(".");
+  }
+  Serial.println(WiFi.status() == WL_CONNECTED ? "\nWiFi connected." : "\nWiFi pending; running local alarms.");
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
 }
 
@@ -184,17 +226,19 @@ void loop() {
   float tU = thU.temperature, hU = thU.humidity;
   float tM = thM.temperature, hM = thM.humidity;
   grainProbes.requestTemperatures();
-  float pU = grainProbes.getTempCByIndex(0);
-  float pM = grainProbes.getTempCByIndex(1);
-  float pL = grainProbes.getTempCByIndex(2);
-  // Never mask a disconnected lower DS18B20 (-127 C) by silently copying tM; emit NAN -> offline fault guard.
+  float pU = readSafeProbeC(0, ADDR_UPPER);
+  float pM = readSafeProbeC(1, ADDR_MID);
+  float pL = readSafeProbeC(2, ADDR_LOWER);
+  firstProbeRead = false;
+  // Never alias sibling ZONE-MID temp or humidity into ZONE-LOWER air readings.
   float tL = (pL > -50.0f && pL <= 85.0f) ? pL : NAN;
-  float hL = hM;
+  float hL = NAN;
 
   float moistMid   = calibrateMoisturePct(analogRead(PIN_MOIST_MID));
   float moistLower = calibrateMoisturePct(analogRead(PIN_MOIST_LOWER));
   int mqRaw        = analogRead(PIN_MQ135_AOUT);
-  bool warmingUp   = (millis() - bootMs) < 20000UL;
+  // Real SnO2 heater stabilization requires >= 180s warm-up (24-48h burn-in prior to calibration).
+  bool warmingUp   = (millis() - bootMs) < 180000UL;
   float mqPpm      = calibrateMq135Ppm(mqRaw, tM, hM);
   String ts        = getUtcIsoTimestamp();
 
@@ -208,11 +252,25 @@ void loop() {
   serializeJson(doc, body);
 
   HTTPClient http;
-  http.begin(API_ENDPOINT);
-  http.addHeader("Content-Type", "application/json");
-  if (strlen(DEVICE_API_KEY) > 0) http.addHeader("X-Device-API-Key", DEVICE_API_KEY);
-
-  int httpCode = http.POST(body);
+  http.setConnectTimeout(3000);
+  http.setTimeout(6000);
+  int httpCode = -1;
+  if (strncmp(API_ENDPOINT, "https://", 8) == 0 && strlen(ROOT_CA_PEM) > 0) {
+    WiFiClientSecure secureClient;
+    secureClient.setCACert(ROOT_CA_PEM);
+    if (http.begin(secureClient, API_ENDPOINT)) {
+      http.addHeader("Content-Type", "application/json");
+      if (strlen(DEVICE_API_KEY) > 0) http.addHeader("X-Device-API-Key", DEVICE_API_KEY);
+      httpCode = http.POST(body);
+    }
+  } else {
+    WiFiClient plainClient;
+    if (http.begin(plainClient, API_ENDPOINT)) {
+      http.addHeader("Content-Type", "application/json");
+      if (strlen(DEVICE_API_KEY) > 0) http.addHeader("X-Device-API-Key", DEVICE_API_KEY);
+      httpCode = http.POST(body);
+    }
+  }
   if (httpCode > 0 && httpCode < 300) {
     JsonDocument respDoc;
     if (deserializeJson(respDoc, http.getString()) == DeserializationError::Ok) {

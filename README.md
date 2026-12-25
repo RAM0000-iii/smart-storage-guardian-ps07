@@ -36,7 +36,7 @@ python -m venv .venv
 .\.venv\Scripts\pip.exe install -r requirements.txt
 ```
 
-### One-Click & CLI Launchers (`0.0.0.0:8000`)
+### One-Click & CLI Launchers (`127.0.0.1:8000` default, `--lan` for `0.0.0.0`)
 ```powershell
 # 1. Portable One-Click Offline Local SQLite Launcher (opens http://127.0.0.1:8000/):
 .\PRESENT-OFFLINE.bat
@@ -44,9 +44,10 @@ python -m venv .venv
 # 2. Portable One-Click Persistent Launcher (Supabase if configured, else SQLite):
 .\PRESENT.bat
 
-# 3. Classic Uvicorn Console Launcher (or clean isolated temporary DB reset):
+# 3. Classic Uvicorn Console Launcher (or clean isolated temporary DB reset / LAN mode):
 .\start_demo.bat
 .\.venv\Scripts\python.exe -B present.py --offline --fresh-demo
+.\.venv\Scripts\python.exe -B present.py --lan   # set DEVICE_API_KEY & ADMIN_API_KEY first
 ```
 
 ### macOS / Linux
@@ -83,10 +84,10 @@ python3 -m venv .venv
 Open the 8-sensor ESP32 circuit ([`circuit/sketch.ino`](circuit/sketch.ino)) at **[https://wokwi.com/projects/484260741858934785](https://wokwi.com/projects/484260741858934785)** and click **Play**. Choose whichever connection path you prefer:
 
 - **Option A — Manual Serial JSON Paste (Zero Setup):** Copy any complete single-line 3-zone JSON array `[...]` from the Wokwi Serial Monitor into **Insights → Wokwi connection → Import three zones**.
-- **Option B — Optional Chrome `Bridge` Extension (Automatic Live Slider Sync):** Load [`tools/wokwi_bridge_extension`](tools/wokwi_bridge_extension) via `chrome://extensions` → **Developer mode** → **Load unpacked**. Keep Wokwi's Serial Monitor visible side-by-side with `http://127.0.0.1:8000/`. While packets arrive, the dashboard displays **`Wokwi synced (N frames)` / `వోక్వి సింక్ అయింది (N ఫ్రేమ్‌లు)`** and automatically switches to **`Wokwi paused (>18s)` / `వోక్వి విరామం (>18 సె.)`** if Wokwi is paused or backgrounded for >18 seconds (while keeping the 120s hardware safety lease intact).
-- **Option C — `cloudflared` Quick Tunnel / Wokwi Private Gateway:** Expose port `8000` (`cloudflared tunnel --url http://127.0.0.1:8000`) and point `API_URL` in [`circuit/sketch.ino`](circuit/sketch.ino) or the Chrome Bridge popup to `https://<your-tunnel>.trycloudflare.com/api/readings`.
+- **Option B — Optional Chrome `Bridge` Extension (Automatic Live Slider Sync):** Load [`tools/wokwi_bridge_extension`](tools/wokwi_bridge_extension) via `chrome://extensions` → **Developer mode** → **Load unpacked**. Keep Wokwi's Serial Monitor visible side-by-side with `http://127.0.0.1:8000/`. While packets arrive, the dashboard displays **`Wokwi synced (N frames)` / `వోక్వి సింక్ అయింది (N ఫ్రేమ్‌లు)`** and automatically switches to **`Wokwi paused (>18s)` / `వోక్వి విరామం (>18 సె.)`** if Wokwi is paused or backgrounded for >18 seconds (while keeping the 120s hardware safety lease intact). *(Remote URLs in the extension require `https://` and reject embedded credentials.)*
+- **Option C — `cloudflared` Quick Tunnel / Wokwi Private Gateway:** Expose port `8000` (`cloudflared tunnel --url http://127.0.0.1:8000`), configure `DEVICE_API_KEY`, `ADMIN_API_KEY`, and explicit `CORS_ALLOWED_ORIGINS` (wildcard `*.trycloudflare.com` / `*.onrender.com` CORS is disabled), and point `API_URL` in [`circuit/sketch.ino`](circuit/sketch.ino) or the Chrome Bridge popup to `https://<your-tunnel>.trycloudflare.com/api/readings`.
 
-### Live Wokwi Sync Proof (`backend/tests/test_bridge_http.py` / `circuit/sketch.ino`)
+### Live Wokwi Sync Proof (`backend/tests/test_bridge_http.py` — automated HTTP/WS test harness)
 
 | Wokwi Transition Step | Serial `seq_id` Triplet (`U/M/L`) | `ZONE-MID` Telemetry (`source_mode="wokwi_esp32"`) | HTTP & WS Delivery | Evaluated `ZONE-MID` Risk & 3D Twin State |
 | :--- | :--- | :--- | :--- | :--- |
@@ -146,7 +147,7 @@ Round 1 uses a **100% browser-simulated ESP32 Wokwi circuit** (`circuit/sketch.i
 | **ESP32 DevKit V1** (Wi-Fi/BLE MCU) | 1 | Edge telemetry, CRC-8 I²C reads, local alarm logic | `₹350 – ₹500` |
 | **SHT31-D** I²C Air Temp/RH Breakout | 3 | Aisle air Temp/RH (`ZONE-UPPER`, `MID`, `LOWER`) | `₹750 – ₹1,200` |
 | **DS18B20** Waterproof Probe + `4.7 kΩ` Pull-Up | 3 | Deep-stack grain-core temperature probes | `₹360 – ₹600` |
-| **MQ-135** Gas Proxy Module (ADC1) | 2 | Low-mounted respiration/VOC proxy (`MID`, `LOWER`) | `₹240 – ₹400` |
+| **MQ-135** Gas Proxy Module (ADC1) | 2 | Low-mounted non-specific VOC/respiration proxy (`MID`, `LOWER`) — **requires 5V heater + 10k/20k voltage divider to protect 3.3V ADC1** | `₹240 – ₹400` |
 | **Local Rack Alarm** (5mm LED, `220 Ω`, Piezo Buzzer) | 1 set | Audible/visual zone alert & fault indicator | `₹50 – ₹100` |
 | **TCA9548A** I²C Multiplexer *(optional single-bus)* | 1 | Alternate wiring for identical `0x44` SHT31 addresses | `₹120 – ₹220` |
 | **Sealed Tabletop Container, Breadboard, Wires & 5V USB** | 1 kit | Safe sealed prototype enclosure & power | `₹650 – ₹1,200` |

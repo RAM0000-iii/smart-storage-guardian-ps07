@@ -71,8 +71,11 @@ def evaluate_field_csv(csv_path: Path) -> dict[str, Any]:
         }
 
     reader = csv.DictReader(clean_lines)
+    if reader.fieldnames:
+        reader.fieldnames = [str(f).strip() for f in reader.fieldnames]
     fieldnames = set(reader.fieldnames or [])
-    missing_cols = [col for col in ("sample_id", "temperature_c", "humidity_pct", "measured_moisture_pct") if col not in fieldnames]
+    core_required = ("sample_id", "temperature_c", "humidity_pct", "measured_moisture_pct")
+    missing_cols = [col for col in core_required if col not in fieldnames]
     if missing_cols:
         raise ValueError(f"CSV is missing required columns: {', '.join(missing_cols)}")
 
@@ -83,7 +86,10 @@ def evaluate_field_csv(csv_path: Path) -> dict[str, Any]:
         if row is None:
             continue
         sample_id = str(row.get("sample_id") or "").strip() or f"row-{idx}"
-        grain_raw = str(row.get("grain_type") or "paddy").strip().lower()
+        grain_raw = str(row.get("grain_type") or "").strip().lower()
+        if not grain_raw:
+            skipped.append({"row": idx, "sample_id": sample_id, "reason": "Missing grain_type (must be paddy or wheat)"})
+            continue
         if grain_raw not in SUPPORTED_GRAINS:
             skipped.append({"row": idx, "sample_id": sample_id, "reason": f"Unsupported grain_type '{grain_raw}'"})
             continue
@@ -91,14 +97,21 @@ def evaluate_field_csv(csv_path: Path) -> dict[str, Any]:
         try:
             temp_c = float(str(row.get("temperature_c") or "").strip())
             rh_pct = float(str(row.get("humidity_pct") or "").strip())
-            measured_pct = float(str(row.get("measured_moisture_pct") or "").strip())
+            measured_raw = float(str(row.get("measured_moisture_pct") or "").strip())
         except ValueError:
             skipped.append({"row": idx, "sample_id": sample_id, "reason": "Missing or non-numeric sensor/moisture value"})
             continue
 
-        if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(measured_pct)):
+        basis = str(row.get("moisture_basis") or "wb").strip().lower()
+        if basis not in {"wb", "db"}:
+            skipped.append({"row": idx, "sample_id": sample_id, "reason": f"Invalid moisture_basis '{basis}' (use wb or db)"})
+            continue
+
+        if not (math.isfinite(temp_c) and math.isfinite(rh_pct) and math.isfinite(measured_raw)):
             skipped.append({"row": idx, "sample_id": sample_id, "reason": "Non-finite NaN/Inf numeric value"})
             continue
+
+        measured_pct = (100.0 * measured_raw) / (100.0 + measured_raw) if basis == "db" else measured_raw
 
         if not (-10.0 <= temp_c <= 60.0):
             skipped.append({"row": idx, "sample_id": sample_id, "reason": f"temperature_c={temp_c} outside [-10, 60]°C"})
@@ -106,8 +119,8 @@ def evaluate_field_csv(csv_path: Path) -> dict[str, Any]:
         if not (5.0 <= rh_pct <= 100.0):
             skipped.append({"row": idx, "sample_id": sample_id, "reason": f"humidity_pct={rh_pct} outside [5, 100]%"})
             continue
-        if not (0.0 < measured_pct <= 50.0):
-            skipped.append({"row": idx, "sample_id": sample_id, "reason": f"measured_moisture_pct={measured_pct} outside (0, 50]%"})
+        if not (4.0 <= measured_pct <= 40.0):
+            skipped.append({"row": idx, "sample_id": sample_id, "reason": f"measured_moisture_pct={measured_pct:.2f} outside [4, 40]% wb"})
             continue
 
         grain_type: GrainType = "wheat" if grain_raw == "wheat" else "paddy"
@@ -228,6 +241,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional path to save full JSON validation output (e.g. backend/reports/field_validation.json).",
     )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero when zero valid samples are evaluated.",
+    )
     return parser.parse_args(argv)
 
 
@@ -242,6 +260,8 @@ def main(argv: list[str] | None = None) -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"\nSaved JSON report -> {out_path}")
+    if args.strict and report["sample_count"] == 0:
+        return 1
     return 0
 
 

@@ -22,6 +22,8 @@ from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool, StaticPool
 
+from backend.security import redact_secrets
+
 logger = logging.getLogger("smart_storage.database")
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -52,8 +54,8 @@ def _is_truthy(value: str | None, *, default: bool = True) -> bool:
 
 
 def _redact_url_secrets(message: str) -> str:
-    """Remove any embedded URL credentials from diagnostic/fallback strings."""
-    return re.sub(r"://([^:/@\s]+):([^@\s]+)@", r"://\1:***@", message)
+    """Remove any embedded URL credentials or DSN secret parameters from diagnostic strings."""
+    return redact_secrets(message)
 
 
 def resolve_sqlite_url() -> str:
@@ -131,17 +133,30 @@ def _build_sqlite_engine(sqlite_url: str) -> Engine:
 
 
 def _build_postgres_engine(pg_url: str) -> Engine:
+    parts = urlsplit(pg_url)
+    query_items = dict(parse_qsl(parts.query, keep_blank_values=True))
+    sslmode = query_items.get("sslmode", "require")
+    is_tx_pooler = parts.port == 6543
+
     connect_args: dict[str, Any] = {
-        "sslmode": "require",
+        "sslmode": sslmode,
         "connect_timeout": 5,
         # Disable server-side prepared statements so warm connection pools work safely
-        # on BOTH Supabase Transaction pooler (:6543) and Session pooler (:5432) without TLS re-handshakes.
+        # on BOTH Supabase Transaction pooler (:6543) and Session pooler (:5432).
         "prepare_threshold": None,
         "keepalives": 1,
         "keepalives_idle": 30,
         "keepalives_interval": 10,
         "keepalives_count": 3,
     }
+
+    if is_tx_pooler:
+        return create_engine(
+            pg_url,
+            connect_args=connect_args,
+            future=True,
+            poolclass=NullPool,
+        )
 
     return create_engine(
         pg_url,
@@ -195,6 +210,7 @@ def create_db_runtime(
         )
 
     # PostgreSQL / Supabase path
+    pg_engine: Engine | None = None
     try:
         pg_engine = _build_postgres_engine(resolved_url)
         with pg_engine.connect() as conn:
@@ -207,6 +223,8 @@ def create_db_runtime(
             resolved_url=resolved_url,
         )
     except Exception as exc:
+        if pg_engine is not None:
+            pg_engine.dispose()
         clean_reason = _redact_url_secrets(f"{type(exc).__name__}: {exc}")
         if not fallback_allowed:
             raise
@@ -217,7 +235,7 @@ def create_db_runtime(
             engine=sqlite_engine,
             session_factory=create_session_factory(sqlite_engine),
             db_mode="sqlite_local",
-            db_fallback_reason=f"Supabase unreachable ({clean_reason}); fell back to SQLite WAL.",
+            db_fallback_reason="Supabase unreachable; fell back to SQLite WAL.",
             resolved_url=sqlite_url,
         )
 

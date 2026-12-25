@@ -46,6 +46,8 @@
 3. EMBEDDED / WOKWI ESP32 SIMULATION LIBRARIES
 ----------------------------------------------
 - Arduino Core for ESP32 (WiFi, HTTPClient, Wire) — Espressif Systems — LGPL-2.1
+- ArduinoJson (v7) — Benoît Blanchon — MIT License
+- DHT sensor library for ESPx — Bernd Giesecke — Apache-2.0 License
 - OneWire — Paul Stoffregen and contributors — MIT / Permissive Open Source
 - DallasTemperature — Miles Burton and contributors — LGPL-2.1+
 - Wokwi Custom Chip C API (wokwi-api.h) — Uri Shaked / Wokwi — MIT License

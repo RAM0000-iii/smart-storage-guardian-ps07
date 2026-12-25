@@ -10,7 +10,7 @@ from __future__ import annotations
 from statistics import mean, median, pstdev
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -24,8 +24,9 @@ from backend.models import (
     SensorReadingRecord as Reading,
 )
 from backend.planning import Plan, evaluate as evaluate_plan
-from backend.risk_engine import _is_valid_numeric_reading, explain_risk_prediction
+from backend.risk_engine import HARDWARE_SOURCE_MODES, _is_valid_numeric_reading, explain_risk_prediction
 from backend.schemas import ZoneId, parse_utc_timestamp, utc_now_iso
+from backend.security import require_operator_auth
 from backend.seed import PRIMARY_BATCH_ID
 
 
@@ -69,6 +70,8 @@ def _compute_series_trend(values: list[float], floor: float, *, clamp_rh: bool =
     nxt = values[-1] + v_mean + ar_coef * (delta[-1] - u_mean)
     if clamp_rh:
         nxt = min(100.0, max(0.0, nxt))
+    elif floor >= 20.0:
+        nxt = max(0.0, nxt)
     return {
         "ewma": round(ewma_val, 2),
         "cusum": round(cusum_val, 2),
@@ -84,12 +87,11 @@ def _analyse_zone_rows(
     cached_arima: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute supplemental Insights analytics without wiping history on isolated past faults."""
-    valid_count = sum(1 for r in rows_desc if _is_valid_numeric_reading(r))
-    # Keep all valid chronological readings (skipping quarantined/fault gaps instead of breaking!)
+    valid_count = sum(1 for r in rows_desc if (not r.get("is_quarantined")) and _is_valid_numeric_reading(r))
     valid_chron: list[dict[str, Any]] = []
     seen_ts: set[str] = set()
     for r in reversed(rows_desc):
-        if not _is_valid_numeric_reading(r):
+        if r.get("is_quarantined") or not _is_valid_numeric_reading(r):
             continue
         ts_str = str(r["timestamp"])
         if ts_str in seen_ts:
@@ -165,7 +167,22 @@ def install(
     """Mount `/api/samples`, `/api/trace`, `/api/station`, and `/api/plan` onto `app`."""
 
     @app.post("/api/samples", status_code=201)
-    def record_moisture_sample(data: Sample, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def record_moisture_sample(
+        request: Request,
+        data: Sample,
+        db: Session = Depends(get_db),
+        x_admin_api_key: str | None = Header(default=None, alias="X-Admin-API-Key"),
+        x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+        authorization: str | None = Header(default=None, alias="Authorization"),
+    ) -> dict[str, Any]:
+        require_operator_auth(
+            request,
+            app,
+            demo_route=False,
+            x_admin_api_key=x_admin_api_key,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
         batch = db.get(GrainBatch, data.batch_id)
         if batch is None:
             raise HTTPException(status_code=404, detail=f"Unknown grain batch '{data.batch_id}'.")
@@ -180,7 +197,11 @@ def install(
         return _fields(record)
 
     @app.get("/api/trace")
-    def get_batch_trace(code: str = PRIMARY_BATCH_ID, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def get_batch_trace(
+        code: str = PRIMARY_BATCH_ID,
+        limit: int = Query(default=250, ge=1, le=2000),
+        db: Session = Depends(get_db),
+    ) -> dict[str, Any]:
         lookup = code.strip()
         batch = db.get(GrainBatch, lookup)
         if batch is None:
@@ -192,7 +213,7 @@ def install(
         if batch is None:
             raise HTTPException(status_code=404, detail="Batch or QR payload not found.")
 
-        result: dict[str, Any] = {"batch": _fields(batch)}
+        result: dict[str, Any] = {"batch": _fields(batch), "limit": limit}
         for key, cls in (
             ("readings", Reading),
             ("alerts", RiskAlert),
@@ -202,8 +223,11 @@ def install(
             pk_col = list(cls.__table__.primary_key)[0]
             result[key] = [
                 _fields(r)
-                for r in db.scalars(select(cls).where(cls.batch_id == batch.batch_id).order_by(pk_col))
+                for r in db.scalars(
+                    select(cls).where(cls.batch_id == batch.batch_id).order_by(pk_col.desc()).limit(limit)
+                )
             ]
+            result[key].reverse()
         return result
 
     @app.get("/api/station")
@@ -224,21 +248,20 @@ def install(
             latest = z.latest_reading
             rows: list[dict[str, Any]] = []
             if latest is not None:
-                rows = [
-                    _fields(r)
-                    for r in db.scalars(
-                        select(Reading)
-                        .where(
-                            Reading.batch_id == info.batch_id,
-                            Reading.zone_id == z.zone_id,
-                            Reading.sensor_id == latest.sensor_id,
-                            Reading.source_mode == latest.source_mode,
-                            Reading.timestamp <= latest.timestamp,
-                        )
-                        .order_by(Reading.timestamp.desc(), Reading.id.desc())
-                        .limit(72)
+                is_hw = latest.source_mode in HARDWARE_SOURCE_MODES
+                stmt = select(Reading).where(
+                    Reading.batch_id == info.batch_id,
+                    Reading.zone_id == z.zone_id,
+                    Reading.sensor_id == latest.sensor_id,
+                    Reading.source_mode == latest.source_mode,
+                )
+                if is_hw:
+                    stmt = stmt.order_by(Reading.id.desc())
+                else:
+                    stmt = stmt.where(Reading.timestamp <= latest.timestamp).order_by(
+                        Reading.timestamp.desc(), Reading.id.desc()
                     )
-                ]
+                rows = [_fields(r) for r in db.scalars(stmt.limit(72))]
 
             level = risk.risk_level
             if level == "DATA_UNAVAILABLE":
@@ -252,11 +275,9 @@ def install(
             else:
                 cached_arima = None
                 if analytics_worker is not None:
-                    cached_entry = getattr(analytics_worker, "_forecast_cache", {}).get(
-                        (info.batch_id, z.zone_id)
-                    )
-                    if cached_entry is not None:
-                        cached_arima = cached_entry[2]
+                    peek_bundle = getattr(analytics_worker, "peek_cached_forecast", None)
+                    if callable(peek_bundle):
+                        cached_arima = peek_bundle(info.batch_id, z.zone_id)
                 analysis = _analyse_zone_rows(rows, risk=risk, cached_arima=cached_arima)
                 shap_info = explain_risk_prediction(risk)
                 if shap_info is not None:

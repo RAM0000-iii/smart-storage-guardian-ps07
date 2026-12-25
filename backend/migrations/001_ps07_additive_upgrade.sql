@@ -16,6 +16,7 @@ ALTER TABLE grain_batches ADD COLUMN IF NOT EXISTS cum_hours_condensation_risk D
 ALTER TABLE grain_batches ADD COLUMN IF NOT EXISTS cum_hours_gas_risk DOUBLE PRECISION NOT NULL DEFAULT 0.0;
 
 -- 2. Extend sensor_readings (Items 1, 3, 4, 14: Moisture, MQ135, Health & Quarantine)
+ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS received_at VARCHAR(40);
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS moisture_mid DOUBLE PRECISION;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS moisture_lower DOUBLE PRECISION;
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS mq135_raw INTEGER;
@@ -25,6 +26,7 @@ ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS is_quarantined BOOLEAN NOT 
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS quarantine_reason VARCHAR(64);
 ALTER TABLE sensor_readings ADD COLUMN IF NOT EXISTS calibrated_temp_c DOUBLE PRECISION;
 CREATE INDEX IF NOT EXISTS ix_sensor_readings_received_at ON sensor_readings (received_at);
+CREATE INDEX IF NOT EXISTS ix_grain_batches_qr_code_payload ON grain_batches (qr_code_payload);
 
 -- 3. Extend risk_alerts (Item 11: Explainable Alerts)
 ALTER TABLE risk_alerts ADD COLUMN IF NOT EXISTS reason_code VARCHAR(64);
@@ -85,6 +87,9 @@ CREATE TABLE IF NOT EXISTS event_logs (
 );
 CREATE INDEX IF NOT EXISTS ix_event_logs_batch_ts ON event_logs (batch_id, created_at);
 CREATE INDEX IF NOT EXISTS ix_event_logs_type_ts ON event_logs (event_type, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_event_logs_alert_type
+    ON event_logs (alert_id, event_type)
+    WHERE alert_id IS NOT NULL AND event_type IN ('ALERT_RAISED', 'SENSOR_QUARANTINE');
 
 -- Enforce immutability on event_logs in PostgreSQL / Supabase
 CREATE OR REPLACE FUNCTION prevent_event_logs_mutation()
@@ -101,7 +106,7 @@ FOR EACH ROW EXECUTE FUNCTION prevent_event_logs_mutation();
 
 -- 6b. Manual Lab / Meter Moisture Samples (strictly separate from EMC proxy)
 CREATE TABLE IF NOT EXISTS moisture_samples (
-    id BIGSERIAL PRIMARY KEY,
+    id SERIAL PRIMARY KEY,
     batch_id VARCHAR(64) NOT NULL REFERENCES grain_batches(batch_id) ON DELETE CASCADE,
     zone_id VARCHAR(32) NOT NULL,
     sample_id VARCHAR(64) UNIQUE NOT NULL,
